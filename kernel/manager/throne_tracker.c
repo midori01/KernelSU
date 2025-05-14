@@ -133,7 +133,7 @@ static FILLDIR_RETURN_TYPE my_actor(struct dir_context *ctx, const char *name, i
 	return FILLDIR_ACTOR_CONTINUE;
 }
 
-static void search_manager(const char *path, int depth, struct list_head *uid_data)
+static noinline void search_manager(const char *path, int depth, struct list_head *uid_data)
 {
 	int i, stop = 0;
 	struct list_head data_path_list;
@@ -226,13 +226,12 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
 	return exist;
 }
 
-void track_throne(bool prune_only)
+static void throne_tracker_fn(bool prune_only)
 {
-	mutex_lock(&throne_tracker_mutex);
 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
 	if (IS_ERR(fp)) {
 		pr_err("%s: open " SYSTEM_PACKAGES_LIST_PATH " failed: %ld\n", __func__, PTR_ERR(fp));
-		goto out_revert_cred;
+		return;
 	}
 
 	struct list_head uid_list;
@@ -352,8 +351,80 @@ out:
 		list_del(&np->list);
 		kfree(np);
 	}
-out_revert_cred:
-	mutex_unlock(&throne_tracker_mutex);
+}
+
+static __always_inline int throne_tracker_pre(void *data)
+{
+	// now de-void it here
+	bool prune_only = (bool)data;
+	pr_info("throne_tracker: %s / %d init!\n", current->comm, current->pid);
+
+test_tmp:
+	if (!is_path_existing("/data/system/packages.list.tmp"))
+		goto test_list;
+
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("throne_tracker: rename not finished! retry!\n");
+
+	msleep(20); // yield
+	goto test_tmp;
+
+test_list:
+	if (is_file_stable(SYSTEM_PACKAGES_LIST_PATH))
+		goto start_tt;
+
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("throne_tracker: rename not finished! retry!\n");
+
+	msleep(20); // yield
+	goto test_list;	
+
+start_tt:
+	throne_tracker_fn(prune_only);
+
+	pr_info("throne_tracker: %s / %d exit!\n", current->comm, current->pid);
+	return 0;
+}
+
+static int throne_tracker_thread(void *data)
+{
+	mutex_lock_guard(&throne_tracker_mutex);
+
+	// lessen that window where user opens manager right away, yet its not crowned
+	int old_nice = task_nice(current);
+	set_user_nice(current, -10);
+
+	scoped_with_init_fs() {
+		struct cred *old_cred = prepare_creds();
+		if (!old_cred)
+			goto bail;
+
+		// not init, we just need ksu context.
+		escape_to_root_for_init();
+		throne_tracker_pre(data);
+		commit_creds(old_cred);
+	}
+bail:
+	set_user_nice(current, old_nice);
+	return 0;
+}
+
+void track_throne(bool prune_only)
+{
+#ifndef CONFIG_KSU_THRONE_TRACKER_ALWAYS_THREADED
+	static void *label = &&first_run;
+	goto *label;
+
+first_run:
+	mutex_lock_scope(&throne_tracker_mutex)
+		throne_tracker_fn(prune_only);
+
+	label = &&threaded;
+	return;
+threaded:
+#endif
+	// HACK: force cast prune_only to be a void *
+	kworker_run(throne_tracker_thread, (void *)prune_only);
 }
 
 void __init ksu_throne_tracker_init()

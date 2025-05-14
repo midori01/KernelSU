@@ -130,6 +130,10 @@ static __always_inline bool check_v2_signature(char *path, unsigned expected_siz
 	int v2_signing_blocks = 0;
 
 	int i;
+
+	if (!is_file_unlocked(path))
+		return false;
+
 	struct file *fp = ksu_filp_open_nonotify(path, O_RDONLY | O_NOATIME);
 	if (IS_ERR(fp)) {
 		pr_err("open %s error.\n", path);
