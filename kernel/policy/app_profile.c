@@ -84,7 +84,7 @@ static int escape_to_root(bool is_forced)
 		return -ENOMEM;
 	}
 
-	if (!is_forced && cred->euid.val == 0) {
+	if (!is_forced && reinterpret_as(uid_t, cred->euid) == 0) {
 		pr_warn("Already root, don't escape!\n");
 		goto out_abort_creds;
 	}
@@ -94,17 +94,17 @@ static int escape_to_root(bool is_forced)
 		goto out_abort_creds;
 	}
 
-	profile = ksu_get_root_profile(cred->uid.val);
+	profile = ksu_get_root_profile(reinterpret_as(uid_t, cred->uid));
 
-	cred->uid.val = profile->uid;
-	cred->suid.val = profile->uid;
-	cred->euid.val = profile->uid;
-	cred->fsuid.val = profile->uid;
+	reinterpret_as(uid_t, cred->uid) = profile->uid;
+	reinterpret_as(uid_t, cred->suid) = profile->uid;
+	reinterpret_as(uid_t, cred->euid) = profile->uid;
+	reinterpret_as(uid_t, cred->fsuid) = profile->uid;
 
-	cred->gid.val = profile->gid;
-	cred->fsgid.val = profile->gid;
-	cred->sgid.val = profile->gid;
-	cred->egid.val = profile->gid;
+	reinterpret_as(gid_t, cred->gid) = profile->gid;
+	reinterpret_as(gid_t, cred->fsgid) = profile->gid;
+	reinterpret_as(gid_t, cred->sgid) = profile->gid;
+	reinterpret_as(gid_t, cred->egid) = profile->gid;
 	cred->securebits = 0;
 
 	BUILD_BUG_ON(sizeof(profile->capabilities.effective) != sizeof(kernel_cap_t));
