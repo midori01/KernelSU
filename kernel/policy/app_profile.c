@@ -86,7 +86,7 @@ int escape_with_root_profile(void)
 		return -ENOMEM;
 	}
 
-	if (cred->euid.val == 0) {
+	if (!is_forced && cred->euid.val == 0) {
 		pr_warn("Already root, don't escape!\n");
 		goto out_abort_creds;
 	}
@@ -186,6 +186,18 @@ out_abort_creds:
 		ksu_put_root_profile(profile);
 	abort_creds(cred);
 	return ret;
+}
+
+void escape_to_root_for_init(void)
+{
+	struct cred *cred = prepare_creds();
+	if (!cred) {
+		pr_err("Failed to prepare init's creds!\n");
+		return;
+	}
+
+	setup_selinux(KERNEL_SU_CONTEXT, cred);
+	commit_creds(cred);
 }
 
 void __init ksu_app_profile_init(void) { }
