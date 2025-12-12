@@ -352,6 +352,11 @@ static __always_inline void ksu_sucompat_user_common(const char __user **filenam
 	if (!is_user_filename_su(filename_user))
 		return;
 
+	if (!__builtin_strcmp(syscall_name, "sys_faccessat"))
+		write_sulog('a');
+	if (!__builtin_strcmp(syscall_name, "sys_newfstatat"))
+		write_sulog('s');
+
 	pr_info("su_compat: %s su->sh!%s\n", syscall_name, (is_compat_task()) ? " [compat]" : "" );
 	*filename_user = sh_user_path();
 	return;
@@ -553,6 +558,8 @@ void __init ksu_sucompat_init()
 	if (ksu_register_feature_handler(&su_compat_handler)) {
 		pr_err("Failed to register su_compat feature handler\n");
 	}
+
+	tiny_sulog_init_heap();
 }
 
 void __exit ksu_sucompat_exit()

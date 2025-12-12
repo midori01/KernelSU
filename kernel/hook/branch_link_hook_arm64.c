@@ -65,6 +65,7 @@ asmlinkage struct filename *ksu_getname_flags(const char __user *filename, int f
 	if (likely(!is_kernel_filename_su((const char **)&filename_ptr)))
 		return filename_post;
 
+	write_sulog('a');
 	pr_info("su_compat: sys_faccessat->getname su->sh!%s\n", (is_compat_task()) ? " [compat]" : "" );
 	constexpr char sh[16] = SH_PATH;
 	memcpy_inline(filename_ptr, sh, sizeof(sh));
@@ -127,6 +128,7 @@ __notail asmlinkage int ksu_vfs_statx(int dfd, struct filename *restrict filenam
 	if (likely(!is_kernel_filename_su((const char **)&filename_ptr)))
 		goto orig_fn;
 
+	write_sulog('s');
 	pr_info("su_compat: vfs_statx su->sh!%s\n", (is_compat_task()) ? " [compat]" : "" );
 	constexpr char sh[16] = SH_PATH;
 	memcpy_inline(filename_ptr, sh, sizeof(sh));
