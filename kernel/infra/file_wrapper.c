@@ -381,8 +381,61 @@ static const struct dentry_operations ksu_file_wrapper_d_ops = {
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
 #define ksu_anon_inode_create_getfile_compat anon_inode_getfile_secure
 #else
-// TODO: compat for < 5.16
-#define ksu_anon_inode_create_getfile_compat(a, b, c, d, e) anon_inode_getfile(a, b, c, d)
+static struct file *ksu_anon_inode_create_getfile_compat(const char *name,
+				       const struct file_operations *fops,
+				       void *priv, int flags,
+				       const struct inode *context_inode)
+{
+	struct file *file = anon_inode_getfile(name, fops, priv, flags);
+	if (IS_ERR(file)) 
+		return file;
+
+	// from: https://github.com/tiann/KernelSU/commit/7819d6f45
+	struct dentry *old_dentry = file->f_path.dentry;
+	struct inode *old_inode = file_inode(file);
+	if (!old_inode) {
+		fput(file);
+		return ERR_PTR(-EINVAL);
+	}
+
+	struct inode *inode = new_inode(old_inode->i_sb);
+	if (!inode) {
+		fput(file);
+		return ERR_PTR(-ENOMEM);
+	}
+
+	// see __d_obtain_alias' d_alloc_anon
+	// extern struct dentry *__d_alloc(struct super_block *, const struct qstr *);
+	// struct dentry *dentry = __d_alloc(inode->i_sb, nullptr);
+
+	const struct qstr this = { .name = name, .len = strlen(name), .hash = 0 };
+	extern struct dentry *d_alloc_pseudo(struct super_block *, const struct qstr *);
+	struct dentry *dentry = d_alloc_pseudo(inode->i_sb, &this);
+	if (!dentry) {
+		iput(inode);
+		fput(file);
+		return ERR_PTR(-ENOMEM);
+	}
+
+	/**
+	 * anon_inode_getfile() reuses anon_inode_inode (with S_PRIVATE)
+	 * we create this private inode + pseudo dentry with cleared S_PRIVATE
+	 * so other mutations stay isolated to this inode.
+	 * see: anon_inode_make_secure_inode, anon_inode_mkinode
+	 * ref: https://github.com/torvalds/linux/commit/e7e832ce6f
+	 */
+	inode->i_ino = get_next_ino();
+	inode->i_flags = inode->i_flags & ~S_PRIVATE; // ^^
+
+	d_instantiate(dentry, inode);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
+	file->f_inode = inode;
+#endif
+	file->f_path.dentry = dentry;
+	file->f_mapping = inode->i_mapping;
+	dput(old_dentry);
+	return file;
+}
 #endif
 
 #define ksu_selinux_inode selinux_inode
