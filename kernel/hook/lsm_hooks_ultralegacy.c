@@ -30,6 +30,15 @@ static int ksu_task_fix_setuid(struct cred *new, const struct cred *old, int fla
 	return reinterpret_fptr(ksu_task_fix_setuid, task_fix_setuid_fn)(new, old, flags);
 }
 
+static void *file_permission_fn __read_mostly = nullptr;
+static int ksu_file_permission(struct file *file, int mask)
+{
+	if (unlikely(ksu_vfs_read_hook))
+		ksu_install_rc_hook(file);
+
+	return reinterpret_fptr(ksu_file_permission, file_permission_fn)(file, mask);
+}
+
 static __nocfi bool verify_selinux_cred_free(void *fn_ptr)
 {
 	if (!fn_ptr)
@@ -261,10 +270,24 @@ do {											\
 		#lsm_name, (uintptr_t)&ops->lsm_name, (uintptr_t)ops->lsm_name, ret);	\
 } while (0)
 
+static int ksu_restore_file_permission(void *data)
+{
+	set_user_nice(current, 19); // low prio
+	while (READ_ONCE(ksu_vfs_read_hook))
+		msleep(5000);
+	LSM_HACK_RESTORE(file_permission);
+	return 0;
+}
+
 static inline void ksu_register_lsm_hook(void)
 {
 	LSM_HACK_INIT(task_fix_setuid, ksu_task_fix_setuid);
 	LSM_HACK_INIT(inode_rename, ksu_inode_rename);
+
+#if !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
+	LSM_HACK_INIT(file_permission, ksu_file_permission);
+	kthread_run(ksu_restore_file_permission, nullptr, "kthread");
+#endif
 }
 
 static void __init ksu_lsm_hook_init(void)
