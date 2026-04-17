@@ -624,11 +624,42 @@ static int vol_detector_exit()
 	return 0;
 }
 
+/**
+ * we do this so that if theres no ksud to call on_post_fs_data/ksu_is_safe_mode/on_boot_completed
+ * there will be no input handler / extra execve branch that stays around
+ * 60s is more than enough time from second_stage to decrypt/post_fs_data
+ * if theres no ksud that does that, we trigger the closing of hooks ourselves
+ */
+static int ksu_hook_watchdog(void *data)
+{
+	static volatile int tries = 0;
+	if (++tries >= 12) {
+		pr_info("watchdog: bite! %d\n", tries);
+		goto close;
+	}
+
+	if (!READ_ONCE(ksu_input_hook)) {
+		pr_info("watchdog: rest! %d\n", tries);
+		return 0;
+	}
+
+	pr_info("watchdog: bark! %d\n", tries);
+	return -EAGAIN;
+
+close:;	// if this path gets triggerred, it means theres no ksud
+	pr_info("watchdog: ksud probably absent, closing hooks!\n");
+	ksu_stop_input_hook_runtime();
+	ksu_boot_completed = true;
+	return 0;
+}
+
 static void stop_init_rc_hook()
 {
 	ksu_vfs_read_hook = false;
 	pr_info("stop vfs_read_hook\n");
 	ksu_disable_vfs_read_branch();
+
+	kworker_poll(ksu_hook_watchdog, nullptr, 5000);
 }
 
 static void ksu_stop_input_hook_runtime()
