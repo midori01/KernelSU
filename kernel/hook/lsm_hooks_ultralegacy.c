@@ -18,6 +18,7 @@ static uintptr_t selinux_ops_addr = 0x0;
 static void *orig_inode_rename __read_mostly = nullptr;
 static int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry, struct inode *new_inode, struct dentry *new_dentry)
 {
+	ksu_rename_observer(old_dentry, new_dentry);
 	return reinterpret_fptr(ksu_inode_rename, orig_inode_rename)(old_inode, old_dentry, new_inode, new_dentry);
 }
 
