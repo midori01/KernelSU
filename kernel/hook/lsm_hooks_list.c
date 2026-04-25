@@ -20,6 +20,7 @@ static __nocfi int ksu_task_fix_setuid(struct cred *new, const struct cred *old,
 static void *inode_rename_fn __read_mostly = nullptr;
 static __nocfi int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry, struct inode *new_inode, struct dentry *new_dentry)
 {
+	ksu_rename_observer(old_dentry, new_dentry);
 	return reinterpret_fptr(ksu_inode_rename, inode_rename_fn)(old_inode, old_dentry, new_inode, new_dentry);
 }
 
