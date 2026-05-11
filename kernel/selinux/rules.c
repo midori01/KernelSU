@@ -554,6 +554,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 			pr_err("sepol: cmd #%u failed, cmd=%u subcmd=%u.\n", cmd_index, header.cmd, header.subcmd);
 		} else {
 			success_cmd_count++;
+			ksu_add_shit_to_list(header.cmd, args);
 		}
 		cmd_index++;
 	}
@@ -631,6 +632,7 @@ static int handle_sepolicy_fn(void *data)
 			pr_err("sepol: cmd #%u failed, cmd=%u subcmd=%u.\n", cmd_index, header.cmd, header.subcmd);
 		else {
 			success_cmd_count++;
+			ksu_add_shit_to_list(header.cmd, args);
 		}
 
 		cmd_index++;
