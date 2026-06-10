@@ -138,6 +138,21 @@ int escape_with_root_profile(void)
 		set_thread_flag(TIF_KSU_DISABLE_ESCAPE_WITH_ROOT);
 	}
 
+	rcu_read_lock();
+#if defined(for_each_thread)
+	for_each_thread(p, t)
+		set_tsk_thread_flag(t, TIF_KSU_MANAGED);
+#else // see: vm_is_stack
+	if (!pid_alive(p))
+		goto bail;
+	t = p;
+	do {
+		set_tsk_thread_flag(t, TIF_KSU_MANAGED);
+	} while_each_thread(p, t);
+bail:;
+#endif
+	rcu_read_unlock();
+
 	setup_mount_ns(profile->namespaces);
 	ksu_put_root_profile(profile);
 	return 0;
