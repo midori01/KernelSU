@@ -102,6 +102,11 @@
 #include "downstream/kprobes_common.h"
 #endif
 
+#if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
+#include "downstream/ksu_fgetpriority.h"
+#define KSU_CAN_USE_FGETPRIORITY
+#endif
+
 #include "downstream/slow_avc_audit_defs.h"
 #include "downstream/tiny_sulog.h"
 #include "downstream/toolkit.h"
