@@ -12,7 +12,7 @@
 // init treats as fatal for anything in modules.load / modules.load.recovery
 // that is not in modules.blocklist. Picking safe names is up to the user.
 
-#define KSU_MODULES_TO_BLOCK "kernelsu"
+#define KSU_MODULES_TO_BLOCK "kernelsu,fgetpriority"
 
 static char block_modules[256];
 

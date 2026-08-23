@@ -103,6 +103,11 @@
 #include "downstream/kprobes_common.h"
 #endif
 
+#if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
+#include "downstream/ksu_fgetpriority.h"
+#define KSU_CAN_USE_FGETPRIORITY
+#endif
+
 #ifdef CONFIG_KSU_HOSTSREDIRECT
 #include "downstream/ksu_hostsredirect.h"
 #endif
