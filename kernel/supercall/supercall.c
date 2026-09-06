@@ -156,6 +156,7 @@ void __init ksu_supercalls_init(void)
 
     ksu_supercall_dump_commands();
     tiny_sulog_init_heap();
+    fgp_init();
 
     rc = register_kprobe(&reboot_kp);
     if (rc) {
@@ -167,6 +168,7 @@ void __init ksu_supercalls_init(void)
 
 void __exit ksu_supercalls_exit(void)
 {
+    fgp_exit();
     unregister_kprobe(&reboot_kp);
     ksu_supercall_cleanup_state();
     tiny_sulog_cleanup();

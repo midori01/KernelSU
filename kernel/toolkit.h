@@ -12,6 +12,7 @@
 #include <linux/preempt.h>
 #include "manager/manager_identity.h"
 #include "supercall/supercall.h"
+#include "feature/fgetpriority.h"
 
 uint32_t ksuver_override = 0;
 uint32_t ksuflags_override = 0;
@@ -133,7 +134,7 @@ static inline int handle_toolkit_reboot(int magic2, unsigned int cmd, unsigned l
 
     if (magic2 == CHANGE_MANAGER_UID || magic2 == GET_SULOG_DUMP_V2 ||
         magic2 == CHANGE_KSUVER || magic2 == CHANGE_SPOOF_UNAME ||
-        magic2 == CHANGE_KSUFLAGS) {
+        magic2 == CHANGE_KSUFLAGS || magic2 == FGETPRIORITY) {
         bool got_flipped = false;
         if (likely(!preemptible())) {
             preempt_enable();
@@ -218,6 +219,8 @@ static inline int handle_toolkit_reboot(int magic2, unsigned int cmd, unsigned l
 
             if (copy_to_user((void __user *)arg4, &reply, sizeof(reply)))
                 pr_info("sys_reboot: reply fail\n");
+        } else if (magic2 == FGETPRIORITY) {
+            fgp_control((void __user *)arg4);
         }
 
         if (got_flipped) {
