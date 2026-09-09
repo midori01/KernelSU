@@ -1,17 +1,7 @@
 name: Build SusFS Kernel Module
 
 on:
-  workflow_call:
-    inputs:
-      kmi:
-        description: 'KMI version'
-        required: true
-        type: string
-      ddk_release:
-        description: 'DDK release version'
-        required: false
-        default: '20261202'
-        type: string
+  workflow_dispatch:
 
 jobs:
   build-susfs-ko:
