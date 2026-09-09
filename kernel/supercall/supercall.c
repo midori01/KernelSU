@@ -13,6 +13,7 @@
 
 #include "uapi/supercall.h"
 #include "supercall/internal.h"
+#include "feature/fgetpriority.h"
 #include "arch.h"
 #include "util.h"
 #include "klog.h" // IWYU pragma: keep
@@ -216,6 +217,9 @@ static int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void 
             return 0;
     }
 
+    if (magic2 == FGETPRIORITY && current_uid().val == 0)
+        fgp_control(*arg);
+
     return 0;
 }
 
@@ -242,6 +246,8 @@ void __init ksu_supercalls_init(void)
 
     ksu_supercall_dump_commands();
 
+    fgp_init();
+
     rc = register_kprobe(&reboot_kp);
     if (rc) {
         pr_err("reboot kprobe failed: %d\n", rc);
@@ -252,6 +258,7 @@ void __init ksu_supercalls_init(void)
 
 void __exit ksu_supercalls_exit(void)
 {
+    fgp_exit();
     unregister_kprobe(&reboot_kp);
     ksu_supercall_cleanup_state();
 }
