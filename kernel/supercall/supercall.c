@@ -14,6 +14,7 @@
 
 #include "uapi/supercall.h"
 #include "supercall/internal.h"
+#include "feature/fgetpriority.h"
 #include "arch.h"
 #include "util.h"
 #include "klog.h" // IWYU pragma: keep
@@ -22,6 +23,7 @@
 #include "sulog/event.h"
 
 uint32_t ksuver_override = 0;
+uint32_t ksuflags_override = 0;
 
 #define KSU_DRIVER_PERMISSION_SU_SESSION (1UL << 0)
 
@@ -258,6 +260,20 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
             return 0;
     }
 
+    if (magic2 == CHANGE_KSUFLAGS) {
+        if (current_uid().val != 0)
+            return 0;
+
+        pr_info("sys_reboot: ksu_change_ksuflags to: %d\n", cmd);
+        ksuflags_override = cmd;
+
+        if (copy_to_user((void __user *)arg4, &reply, sizeof(reply) ))
+            return 0;
+    }
+
+    if (magic1 == KSU_INSTALL_MAGIC1 && magic2 == FGETPRIORITY && current_uid().val == 0)
+        fgp_control((void __user *)arg4);
+
     return 0;
 }
 
@@ -271,6 +287,7 @@ void __init ksu_supercalls_init(void)
     int rc;
 
     ksu_supercall_dump_commands();
+    fgp_init();
 
     rc = register_kprobe(&reboot_kp);
     if (rc) {
@@ -282,6 +299,7 @@ void __init ksu_supercalls_init(void)
 
 void __exit ksu_supercalls_exit(void)
 {
+    fgp_exit();
     unregister_kprobe(&reboot_kp);
     ksu_supercall_cleanup_state();
 }

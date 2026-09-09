@@ -26,6 +26,7 @@ static const __u8 KSU_UMOUNT_GETLIST = 108;
 static const __u32 GET_SULOG_DUMP_V2 = 10010;
 static const __u32 CHANGE_KSUVER = 10011;
 static const __u32 CHANGE_SPOOF_UNAME = 10012;
+static const __u32 CHANGE_KSUFLAGS = 10013;
 
 struct ksu_become_daemon_cmd {
     __u8 token[65]; /* Input: daemon token (null-terminated) */
@@ -151,8 +152,16 @@ struct ksu_manage_mark_cmd {
     __u32 result; /* Output: for get operation - mark status or reg_count */
 };
 
-struct ksu_get_hook_mode_cmd {
-    char mode[16];
+struct ksu_hook_type_cmd {
+    char hook_type[32];
+};
+
+struct ksu_susfs_version_cmd {
+    char version[32];
+};
+
+struct ksu_driver_name_cmd {
+    char name[32];
 };
 
 struct ksu_get_version_tag_cmd {
@@ -270,7 +279,9 @@ static const __u32 KSU_IOCTL_LOOKUP_SYMBOLS = _IOW('K', 22, struct ksu_lookup_sy
 static const __u32 KSU_IOCTL_CHECK_FASTBOOTD = _IOC(_IOC_READ, 'K', 23, 0);
 static const __u32 KSU_IOCTL_GET_UID_POLICY_SNAPSHOT = _IOWR('K', 24, struct ksu_get_uid_policy_snapshot_cmd);
 static const __u32 KSU_IOCTL_GET_UID_POLICY_EVENT_FD = _IOW('K', 25, struct ksu_get_uid_policy_event_fd_cmd);
-static const __u32 KSU_IOCTL_GET_HOOK_MODE = _IOC(_IOC_READ, 'K', 98, 0);
+static const __u32 KSU_IOCTL_HOOK_TYPE = _IOC(_IOC_READ, 'K', 101, 0);
+static const __u32 KSU_IOCTL_SUSFS_VERSION = _IOC(_IOC_READ, 'K', 102, 0);
+static const __u32 KSU_IOCTL_DRIVER_NAME = _IOC(_IOC_READ, 'K', 104, 0);
 static const __u32 KSU_IOCTL_GET_VERSION_TAG = _IOC(_IOC_READ, 'K', 99, 0);
 
 #endif
