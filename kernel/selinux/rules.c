@@ -38,13 +38,157 @@ static struct policydb *get_policydb(void)
 {
 	return &selinux_state.ss->policydb;
 }
+static u32 get_latest_granting_inc(void)
+{
+	selinux_state.ss->latest_granting++;
+	return selinux_state.ss->latest_granting;
+}
+static int ksu_security_load_policy(void *data, size_t len)
+{
+	return security_load_policy(&selinux_state, data, len);
+}
 #else /* ! KSU_COMPAT_USE_SELINUX_STATE */
 static struct policydb *get_policydb(void)
 {
 	return &policydb;
 }
+static u32 get_latest_granting_inc(void)
+{
+	extern u32 latest_granting __weak;
+	if (!&latest_granting)
+		return 0;	
+	latest_granting++;
+	return latest_granting;
+}
+static int ksu_security_load_policy(void *data, size_t len)
+{
+	return security_load_policy(data, len);
+}
 #endif /* ! KSU_COMPAT_USE_SELINUX_STATE */
 
+// override if kallsyms_all
+#if !defined(KSU_COMPAT_USE_SELINUX_STATE) && defined(CONFIG_KALLSYMS_ALL)
+static noinline u32 ksym_get_latest_granting_inc(void)
+{
+	static bool initialized = false;
+	static u32 *granting = nullptr;
+	if (!initialized) {
+		granting = (u32 *)kallsyms_lookup_name("latest_granting");
+		initialized = true;
+	}
+
+	if (!granting)
+		return 0;
+
+	(*granting)++;
+	return *granting;
+}
+#define get_latest_granting_inc ksym_get_latest_granting_inc
+#endif
+
+// see ksu_dup_sepolicy, basically android's bullshit
+static void fixup_policydb_netlink_config(const struct policydb *db, void *data, size_t len)
+{
+	constexpr size_t kConfigOff = 20;
+	if (!(len >= kConfigOff + sizeof(u32)))
+		return;
+
+	u32 *config_ptr = (u32 *)((uintptr_t)data + kConfigOff);
+#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
+	if (db->android_netlink_route) {
+		pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE\n");
+		*config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
+	}
+#endif
+#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH
+	if (db->android_netlink_getneigh) {
+		pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH\n");
+		*config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
+	}
+#endif
+}
+
+// serialize_policydb, https://github.com/tiann/KernelSU/pull/4148
+static void *__serialize_policydb(struct policydb *db, size_t *len)
+{
+	size_t capacity, prev_len = 0;
+
+	// Some device policy db seems not marking type itself in type_attr_map_array
+	// policydb_read() adds each type to its own attribute map, so db->len may be smaller
+	// preserve one ebitmap entry for this condition to avoid trigger -EINVAL
+	capacity = *len + (size_t)db->p_types.nprim * (sizeof(u32) + sizeof(u64));
+
+	for (;;) {
+		void *data = kvmalloc(capacity, GFP_KERNEL); // kvmalloc
+		struct policy_file fp = { .data = data, .len = capacity };
+		size_t written;
+		int ret;
+
+		if (!data) {
+			pr_err("alloc policy buffer len %zu\n", capacity);
+			return ERR_PTR(-ENOMEM);
+		}
+
+		ret = policydb_write(db, &fp);
+		written = capacity - fp.len;
+		if (!ret) {
+			fixup_policydb_netlink_config(db, data, written); // ^^
+			*len = written;
+			return data;
+		}
+		kvfree(data);
+
+		// put_entry() returns -EINVAL on a short buffer. Stop if a larger buffer made no progress
+		if (ret != -EINVAL || written <= prev_len || capacity > SIZE_MAX / 2) {
+			pr_err("sepolicy: policydb_write: %d\n", ret);
+			return ERR_PTR(ret);
+		}
+		prev_len = written;
+		capacity *= 2;
+	}
+}
+DEFINE_SCOPE_EXIT(policydb_destroy, struct policydb *);
+
+// stress test
+// cat /sys/fs/selinux/policy > /tmp/pol && sz=$(stat -c %s /tmp/pol) && while true; do dd if=/tmp/pol of=/sys/fs/selinux/load bs="$sz" count=1 2>/dev/null; done
+// while true; do ksud sepolicy patch "allow shell shell file read"; done
+// dmesg -w | grep "sepolicy:"
+
+static void *sel_write_load_fn __read_mostly = nullptr; // NOTE: we can also BL hook sel_write_load->security_load_policy
+__nocfi asmlinkage ssize_t ksu_sel_write_load(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
+{
+	lock_guard(mutex, &selinux_rules_mutex); // so that our patching is exclusive to userspace
+	return reinterpret_fptr(ksu_sel_write_load, sel_write_load_fn)(file, buf, count, ppos);
+}
+
+static void ksu_init_hook_sel_load_ops_write(void)
+{
+	if (!!READ_ONCE(sel_write_load_fn))
+		return;
+
+	struct path path;
+	const char *selinux_load = "/sys/fs/selinux/load";
+	int ret = kern_path(selinux_load, LOOKUP_FOLLOW, &path);
+	if (ret) {
+		pr_info("sepolicy: kern_path: %s err: %d\n", selinux_load, ret);
+			return;
+	}
+
+	scope_exit(path_put, &path);
+	pr_info("sepolicy: kern_path: %s ok!\n", selinux_load);
+	if (!path.dentry || !d_inode(path.dentry))
+		return;
+
+	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
+	if (!fops || !fops->write)
+		return;
+	
+	pr_info("sepolicy: found sel_load_ops->write at 0x%lx\n", (uintptr_t)fops->write);
+	patch_ptr_slot_kick_cpu((void **)&sel_write_load_fn, (void *)fops->write);
+
+	ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_sel_write_load);
+	pr_info("sepolicy: sel_load_ops->write hijack ret: %d\n", ret);
+}
 #endif // < 5.10
 
 static int apply_kernelsu_rules_fn(void *ptr)
@@ -240,7 +384,7 @@ retry:;	// WARNING: unlimited retries :p
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
 	smp_mb();
-	reset_avc_cache(0);
+	reset_avc_cache(get_latest_granting_inc());
 #endif
 }
 
@@ -683,7 +827,6 @@ out:
 	return ret;
 }
 
-
 int handle_sepolicy(void __user *user_data, u64 data_len)
 {
 	u8 *payload;
@@ -770,7 +913,7 @@ retry:;
 		return ret;
 
 	smp_mb();
-	reset_avc_cache(0);
+	reset_avc_cache(get_latest_granting_inc());
 	return success_cmd_count;
 }
 #endif
