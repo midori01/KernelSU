@@ -38,15 +38,44 @@ static struct policydb *get_policydb(void)
 {
 	return &selinux_state.ss->policydb;
 }
+static u32 get_latest_granting_inc(void)
+{
+	selinux_state.ss->latest_granting++;
+	return selinux_state.ss->latest_granting;
+}
 #else /* ! KSU_COMPAT_USE_SELINUX_STATE */
 static struct policydb *get_policydb(void)
 {
 	return &policydb;
 }
+static u32 get_latest_granting_inc(void)
+{
+	extern u32 latest_granting __weak;
+	if (!&latest_granting)
+		return 0;	
+	latest_granting++;
+	return latest_granting;
+}
 #endif /* ! KSU_COMPAT_USE_SELINUX_STATE */
 
 // override if kallsyms_all
 #if !defined(KSU_COMPAT_USE_SELINUX_STATE) && defined(CONFIG_KALLSYMS_ALL)
+static noinline u32 ksym_get_latest_granting_inc(void)
+{
+	static bool initialized = false;
+	static u32 *granting = nullptr;
+	if (!initialized) {
+		granting = (u32 *)kallsyms_lookup_name("latest_granting");
+		initialized = true;
+	}
+
+	if (!granting)
+		return 0;
+
+	(*granting)++;
+	return *granting;
+}
+#define get_latest_granting_inc ksym_get_latest_granting_inc
 #endif
 
 #endif // < 5.10
@@ -170,7 +199,7 @@ out_unlock:
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
 	smp_mb();
-	reset_avc_cache(0);
+	reset_avc_cache(get_latest_granting_inc());
 #endif
 }
 
@@ -640,7 +669,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		return ret;
 
 	smp_mb();
-	reset_avc_cache(0);
+	reset_avc_cache(get_latest_granting_inc());
 	return success_cmd_count;
 }
 #endif
