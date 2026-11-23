@@ -103,6 +103,11 @@ bool ksu_is_su_session_fd(const struct file *filp)
     return context && (context->permissions & KSU_DRIVER_PERMISSION_SU_SESSION);
 }
 
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+#include "feature/fgetpriority.h"
+extern int ksu_try_handle_toolkit_cmd(int magic2, unsigned int cmd, void __user **arg);
+#endif
+
 #ifdef CONFIG_KSU_SUSFS
 extern int ksu_handle_susfs_cmd(unsigned int cmd, void __user **arg);
 #endif
@@ -130,6 +135,24 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user 
     }
 
     // extensions
+
+#if !defined(CONFIG_KSU_TOOLKIT_SUPPORT) && !defined(CONFIG_KSU_SUSFS)
+    return 0;
+#endif
+
+    // other sys_reboot extensions are fully require uid 0,
+    // so let's check it before
+    if (ksu_get_uid_t(current_uid()) != 0)
+        return 0;
+
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+    if (magic2 == FGETPRIORITY) {
+        fgp_control(*arg);
+        return 0;
+    }
+    if (ksu_try_handle_toolkit_cmd(magic2, cmd, arg))
+        return 0;
+#endif
 
 #ifdef CONFIG_KSU_SUSFS
     // If magic2 is susfs and current process is root
@@ -166,6 +189,9 @@ void __init ksu_supercalls_init(void)
     int rc;
 
     ksu_supercall_dump_commands();
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+    fgp_init();
+#endif
 
 #ifdef CONFIG_KSU_TRACEPOINT_HOOK
     rc = register_kprobe(&reboot_kp);
@@ -179,6 +205,9 @@ void __init ksu_supercalls_init(void)
 
 void __exit ksu_supercalls_exit(void)
 {
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+    fgp_exit();
+#endif
 #ifdef CONFIG_KSU_TRACEPOINT_HOOK
     unregister_kprobe(&reboot_kp);
 #endif
