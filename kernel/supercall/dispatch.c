@@ -39,6 +39,16 @@
 #include "policy/app_profile.h"
 #include "policy/uid_policy.h"
 
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+#include <linux/atomic.h>
+#include <linux/ktime.h>
+#include <linux/math64.h>
+#ifdef CONFIG_KSU_TRACEPOINT_HOOK
+#include <linux/task_work.h>
+#endif
+#include <linux/utsname.h> // utsname() and uts_sem
+#endif
+
 #ifdef CONFIG_ARM64
 #include "compat/apatch_conflict.h"
 #endif
@@ -56,11 +66,17 @@ static int do_grant_root(void __user *arg)
     __u32 audit_euid = ksu_get_uid_t(current_euid());
 
     pr_info("allow root for: %d\n", audit_uid);
+    ksu_toolkit_write_sulog('i');
     ret = escape_with_root_profile();
     ksu_sulog_emit_grant_root(ret, audit_uid, audit_euid, GFP_KERNEL);
 
     return ret;
 }
+
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+static uint32_t ksuver_override = 0;
+static uint32_t ksuflags_override = 0;
+#endif
 
 static int do_get_info(void __user *arg)
 {
@@ -1201,6 +1217,198 @@ int ksu_handle_susfs_cmd(unsigned int cmd, void __user **arg)
         susfs_show_version(arg);
         return 0;
     }
+    }
+    return 0;
+}
+#endif
+
+#ifdef CONFIG_KSU_TOOLKIT_SUPPORT
+static u64 sulog_buf[250] __aligned(8);
+static u32 sulog_index_next;
+
+static u32 ksu_toolkit_boottime_seconds(void)
+{
+    return div_u64(ktime_to_ns(ktime_get_boottime()), NSEC_PER_SEC);
+}
+
+void ksu_toolkit_write_sulog(u8 sym)
+{
+    u64 entry = ksu_toolkit_boottime_seconds() | ((u64)(current_uid().val & 0xffffff) << 32) | ((u64)sym << 56);
+    u32 slot, next;
+
+    do {
+        slot = READ_ONCE(sulog_index_next);
+        next = (slot + 1) % ARRAY_SIZE(sulog_buf);
+    } while (cmpxchg(&sulog_index_next, slot, next) != slot);
+
+    __atomic_store_n(&sulog_buf[slot], entry, __ATOMIC_RELAXED);
+}
+
+static void ksu_toolkit_dump_sulog(void __user *arg)
+{
+    struct {
+        u64 index_ptr;
+        u64 buf_ptr;
+        u64 uptime_ptr;
+    } rcv;
+    u64 reply = (uintptr_t)arg;
+    u32 uptime = ksu_toolkit_boottime_seconds(), index = READ_ONCE(sulog_index_next);
+
+    if (copy_from_user(&rcv, arg, sizeof(rcv)) || !rcv.index_ptr || !rcv.buf_ptr || !rcv.uptime_ptr ||
+        copy_to_user((void __user *)(uintptr_t)rcv.uptime_ptr, &uptime, sizeof(uptime)) ||
+        copy_to_user((void __user *)(uintptr_t)rcv.index_ptr, &index, sizeof(index)) ||
+        copy_to_user((void __user *)(uintptr_t)rcv.buf_ptr, sulog_buf, sizeof(sulog_buf)))
+        return;
+
+    if (copy_to_user(arg, &reply, sizeof(reply)))
+        pr_err("handle_toolkit_cmd: reply fail\n");
+}
+
+#ifdef CONFIG_KSU_TRACEPOINT_HOOK
+struct ksu_toolkit_sulog_tw {
+    struct callback_head cb;
+    void __user *arg;
+};
+
+static void ksu_toolkit_sulog_tw_func(struct callback_head *cb)
+{
+    struct ksu_toolkit_sulog_tw *tw = container_of(cb, struct ksu_toolkit_sulog_tw, cb);
+
+    ksu_toolkit_dump_sulog(tw->arg);
+    kfree(tw);
+}
+#endif
+
+int ksu_try_handle_toolkit_cmd(int magic2, unsigned int cmd, void __user **arg)
+{
+    u64 reply = (u64)*arg;
+
+    if (magic2 == CHANGE_MANAGER_UID) {
+        pr_info("handle_toolkit_cmd: ksu_set_manager_appid to: %d\n", cmd);
+        ksu_unregister_manager_by_signature_index(KSU_SIGNATURE_INDEX_KSU_TOOLKIT);
+        ksu_register_manager(cmd, KSU_SIGNATURE_INDEX_KSU_TOOLKIT);
+
+        if (copy_to_user((void __user *)*arg, &reply, sizeof(reply)))
+            pr_err("handle_toolkit_cmd: reply fail\n");
+
+        return 1;
+    }
+
+    if (magic2 == GET_SULOG_DUMP_V2) {
+#ifdef CONFIG_KSU_TRACEPOINT_HOOK
+        // The reboot kprobe runs with preemption disabled.
+        struct ksu_toolkit_sulog_tw *tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
+
+        if (tw) {
+            tw->arg = *arg;
+            tw->cb.func = ksu_toolkit_sulog_tw_func;
+            if (task_work_add(current, &tw->cb, TWA_RESUME))
+                kfree(tw);
+        }
+#else
+        ksu_toolkit_dump_sulog(*arg);
+#endif
+        return 1;
+    }
+
+    if (magic2 == CHANGE_KSUVER) {
+        pr_info("handle_toolkit_cmd: ksu_change_ksuver to: %d\n", cmd);
+        ksuver_override = cmd;
+
+        if (copy_to_user((void __user *)*arg, &reply, sizeof(reply)))
+            pr_err("handle_toolkit_cmd: reply fail\n");
+
+        return 1;
+    }
+
+    // WARNING!!! triple ptr zone! ***
+    // https://wiki.c2.com/?ThreeStarProgrammer
+    if (magic2 == CHANGE_SPOOF_UNAME) {
+        char release_buf[65];
+        char version_buf[65];
+        static char original_release_buf[65] = { 0 };
+        static char original_version_buf[65] = { 0 };
+
+        // basically void * void __user * void __user *arg
+        void ***ppptr = (void ***)(uintptr_t)arg;
+
+        // user pointer storage
+        // init this as zero so this works on 32-on-64 compat (LE)
+        uint64_t u_pptr = 0;
+        uint64_t u_ptr = 0;
+
+        pr_info("handle_toolkit_cmd: ppptr: 0x%lx \n", (uintptr_t)ppptr);
+
+        // arg here is ***, dereference to pull out **
+        if (copy_from_user(&u_pptr, (void __user *)*ppptr, sizeof(u_pptr))) {
+            pr_err("handle_toolkit_cmd: copy_from_user fail\n");
+            return 1;
+        }
+
+        pr_info("handle_toolkit_cmd: u_pptr: 0x%lx \n", (uintptr_t)u_pptr);
+
+        // now we got the __user **
+        // we cannot dereference this as this is __user
+        // we just do another copy_from_user to get it
+        if (copy_from_user(&u_ptr, (void __user *)u_pptr, sizeof(u_ptr))) {
+            pr_err("handle_toolkit_cmd: copy_from_user fail\n");
+            return 1;
+        }
+
+        // for release
+        if (strncpy_from_user(release_buf, (char __user *)u_ptr, sizeof(release_buf)) < 0) {
+            pr_err("handle_toolkit_cmd: strncpy_from_user fail\n");
+            return 1;
+        }
+        release_buf[sizeof(release_buf) - 1] = '\0';
+
+        // for version
+        if (strncpy_from_user(version_buf, (char __user *)(u_ptr + strlen(release_buf) + 1), sizeof(version_buf)) < 0) {
+            pr_err("handle_toolkit_cmd: strncpy_from_user fail\n");
+            return 1;
+        }
+        version_buf[sizeof(version_buf) - 1] = '\0';
+
+        if (original_release_buf[0] == '\0') {
+            struct new_utsname *u_curr = utsname();
+            // we save current version as the original before modifying
+            strscpy(original_release_buf, u_curr->release, sizeof(original_release_buf));
+            strscpy(original_version_buf, u_curr->version, sizeof(original_version_buf));
+            pr_info("handle_toolkit_cmd: original uname saved: %s %s\n", original_release_buf, original_version_buf);
+        }
+
+        // so user can reset
+        if (!strcmp(release_buf, "default")) {
+            memcpy(release_buf, original_release_buf, sizeof(release_buf));
+        }
+        if (!strcmp(version_buf, "default")) {
+            memcpy(version_buf, original_version_buf, sizeof(version_buf));
+        }
+
+        pr_info("handle_toolkit_cmd: spoofing kernel to: %s - %s\n", release_buf, version_buf);
+
+        struct new_utsname *u = utsname();
+
+        down_write(&uts_sem);
+        strscpy_pad(u->release, release_buf, sizeof(u->release));
+        strscpy_pad(u->version, version_buf, sizeof(u->version));
+        up_write(&uts_sem);
+
+        // we write our confirmation on **
+        if (copy_to_user((void __user *)*arg, &reply, sizeof(reply)))
+            pr_err("handle_toolkit_cmd: reply fail\n");
+
+        return 1;
+    }
+
+    if (magic2 == CHANGE_KSUFLAGS) {
+        pr_info("handle_toolkit_cmd: ksu_change_ksuflags to: %d\n", cmd);
+        ksuflags_override = cmd;
+
+        if (copy_to_user((void __user *)*arg, &reply, sizeof(reply)))
+            pr_err("handle_toolkit_cmd: reply fail\n");
+
+        return 1;
     }
     return 0;
 }
