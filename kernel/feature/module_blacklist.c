@@ -68,6 +68,13 @@ void __init ksu_module_blacklist_init(const char *modules)
 #ifndef MODULE
     extra = modules[0] ? ",kernelsu" : "kernelsu";
 #endif
+#if defined(CONFIG_ARM64) && defined(CONFIG_KPROBES) && defined(CONFIG_SECCOMP)
+    // The standalone fgetpriority module hides every app and defeats the toolkit exceptions
+    if (extra[0])
+        extra = modules[0] ? ",kernelsu,fgetpriority" : "kernelsu,fgetpriority";
+    else
+        extra = modules[0] ? ",fgetpriority" : "fgetpriority";
+#endif
     if (!modules[0] && !extra[0])
         return;
 
