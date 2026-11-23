@@ -1,31 +1,6 @@
 name: Build ksud
 on:
-  workflow_call:
-    inputs:
-      target:
-        required: true
-        type: string
-      os:
-        required: false
-        type: string
-        default: ubuntu-latest
-      pack_lkm:
-        required: false
-        type: boolean
-        default: true
-      repack_lkm:
-        description: Build an intermediate ksud that reads LKMs appended after compilation
-        required: false
-        type: boolean
-        default: false
-      pack_ksuinit:
-        required: false
-        type: boolean
-        default: true
-      use_cache:
-        required: false
-        type: boolean
-        default: true
+  workflow_dispatch:
 env:
   CARGO_TERM_COLOR: always
 jobs:
