@@ -210,6 +210,18 @@ struct ksu_lookup_symbols_cmd {
 };
 #define KSU_LOOKUP_SYMBOLS_MAX 1024
 
+struct ksu_hook_type_cmd {
+	char hook_type[32];
+};
+
+struct ksu_susfs_version_cmd {
+	char version[32];
+};
+
+struct ksu_driver_name_cmd {
+	char name[32];
+};
+
 #define KSU_UMOUNT_WIPE 0	/* ignore everything and wipe list */
 #define KSU_UMOUNT_ADD 1	/* add entry (path + flags) */
 #define KSU_UMOUNT_DEL 2	/* delete entry, strcmp */
@@ -246,5 +258,8 @@ struct ksu_lookup_symbols_cmd {
 #define KSU_IOCTL_CHECK_FASTBOOTD		_IOC(_IOC_READ, 'K', 23, 0)
 #define KSU_IOCTL_GET_UID_POLICY_SNAPSHOT	_IOWR('K', 24, struct ksu_get_uid_policy_snapshot_cmd)
 #define KSU_IOCTL_GET_UID_POLICY_EVENT_FD	_IOW('K', 25, struct ksu_get_uid_policy_event_fd_cmd)
+#define KSU_IOCTL_HOOK_TYPE			_IOC(_IOC_READ, 'K', 101, 0)
+#define KSU_IOCTL_SUSFS_VERSION			_IOC(_IOC_READ, 'K', 102, 0)
+#define KSU_IOCTL_DRIVER_NAME			_IOC(_IOC_READ, 'K', 104, 0)
 
 #endif

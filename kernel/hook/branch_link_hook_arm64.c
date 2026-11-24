@@ -552,6 +552,7 @@ static int bl_hook_execve(void)
 static int bl_hack_init_thread(void *data)
 {
 	set_user_nice(current, 19); // low prio
+	extern char hook_type[];
 	while (READ_ONCE(ksu_input_hook))
 		msleep(5000);
 
@@ -560,6 +561,8 @@ static int bl_hack_init_thread(void *data)
 	bool execve = !!!bl_hook_execve();
 
 	pr_info("branch_link: done! faccessat: %s newfstatat: %s execve: %s\n", (faccessat) ? "ok" : "fail", (newfstatat) ? "ok" : "fail", (execve) ? "ok" : "fail");
+
+	hook_type[12] = 48 + faccessat + newfstatat + execve;
 
 	dotted_kallsyms_destroy_hash_array();
 
