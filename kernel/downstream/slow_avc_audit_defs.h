@@ -14,14 +14,29 @@
 static bool ksu_selinux_hide_enabled;
 static u32 cached_su_sid;
 static u32 priv_app_sid __read_mostly = 0;
+static u32 system_file_sid __read_mostly = 0;
 
 static int ksu_selinux_get_sids(void)
 {
-	int err = security_secctx_to_secid("u:r:priv_app:s0:c512,c768", strlen("u:r:priv_app:s0:c512,c768"), &priv_app_sid);
-	if (!err)
+	u32 sid = 0;
+	int err = security_secctx_to_secid("u:r:priv_app:s0:c512,c768", strlen("u:r:priv_app:s0:c512,c768"), &sid);
+	if (err || !sid) {
+		sid = 0;
+		err = security_secctx_to_secid("u:r:priv_app:s0", strlen("u:r:priv_app:s0"), &sid);
+	}
+	if (!err && sid) {
+		priv_app_sid = sid;
 		pr_info("selinux_hide: priv_app_sid: %u\n", priv_app_sid);
+	}
 
-	if (!priv_app_sid)
+	sid = 0;
+	err = security_secctx_to_secid("u:object_r:system_file:s0", strlen("u:object_r:system_file:s0"), &sid);
+	if (!err && sid) {
+		system_file_sid = sid;
+		pr_debug("selinux_hide: system_file_sid: %u\n", system_file_sid);
+	}
+
+	if (!priv_app_sid && !system_file_sid)
 		return -1;
 
 	return 0;
@@ -29,18 +44,30 @@ static int ksu_selinux_get_sids(void)
 
 static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
 {
+	u32 sid;
+
 	if (unlikely(!ksu_selinux_hide_enabled))
 		return;
 
-	assume(!!priv_app_sid);
-	if (unlikely(!priv_app_sid))
+	sid = *tsid;
+	if (unlikely(!sid))
 		return;
 
-	if (*tsid != cached_su_sid)
+	if (sid == READ_ONCE(cached_su_sid)) {
+		if (unlikely(!priv_app_sid))
+			return;
+		pr_debug("selinux_hide: slow_avc_audit: replace tsid: %u with priv_app_sid: %u\n", sid, priv_app_sid);
+		*tsid = priv_app_sid;
 		return;
+	}
 
-	pr_info("selinux_hide: slow_avc_audit: replace tsid: %u with priv_app_sid: %u\n", *tsid, priv_app_sid);
-	*tsid = priv_app_sid;
+	if (sid == READ_ONCE(ksu_file_sid)) {
+		u32 fake_sid = system_file_sid ? system_file_sid : priv_app_sid;
+		if (unlikely(!fake_sid))
+			return;
+		pr_debug("selinux_hide: slow_avc_audit: replace tsid: %u with system_file_sid: %u\n", sid, fake_sid);
+		*tsid = fake_sid;
+	}
 }
 
 #if defined(CONFIG_AUDIT) && defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)

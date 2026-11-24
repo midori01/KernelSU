@@ -59,11 +59,7 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!str || !str[0])
 		return 0;
 
-	if (!ksu_should_destroy_context(str, size, true))
-		return 0;
-
-	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
-	replace_after_second_colon(str, size);
+	ksu_hide_context_inplace(str, size, true);
 	return 0;
 }
 
@@ -95,24 +91,7 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, const void
 	if (!str || !str[0])
 		return 0;
 
-	if (!ksu_should_destroy_context(str, size, true))
-		return 0;
-
-// this is wrong, this just fucks up ratelimit, rethink later, also better to catch in userspace
-#if 0 // LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0) && defined(CONFIG_AUDIT)
-	for (int i = 0; i < 16; i++) {
-		struct audit_buffer *ab = audit_log_start(audit_context(), GFP_ATOMIC, AUDIT_SELINUX_ERR);
-		if (!i) {
-			audit_log_format(ab, "op=setxattr invalid_context=");
-			audit_log_n_untrustedstring(ab, str, size);
-		} else
-			audit_log_format(ab, "");
-		audit_log_end(ab);
-	}
-#endif
-	// destroy
-	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
-	replace_after_second_colon(str, size);
+	ksu_hide_context_inplace(str, size, true);
 	return 0;
 }
 
@@ -145,12 +124,10 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 
 	kbuf[len] = 0;
 	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
-		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
-		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 	}
 
@@ -249,7 +226,7 @@ static int ksu_prepare_fake_status_page()
 	memcpy(fake_status, real_status, sizeof(*real_status));
 
 	fake_status->enforcing = 1;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
 	fake_status->sequence = 4;
 	fake_status->policyload = 1;
 #else
@@ -267,26 +244,11 @@ static int ksu_prepare_fake_status_page()
 static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = nullptr;
 static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *filp)
 {
-	if (unlikely(!ksu_selinux_hide_enabled))
-		goto orig_page;
-
-	if (!is_seccomp_enabled())
-		goto orig_page;
-
-	if (current_uid().val < 10000)
-		goto orig_page;
-
-	assume(!!ksu_fake_status_page);
-	if (unlikely(!ksu_fake_status_page))
-		goto orig_page;
-
-	filp->private_data = ksu_fake_status_page;
-
-	pr_info("selinux_hide: sel_open_handle_status: served fake_page\n");
-	return 0;
-
-orig_page:
-	return sel_open_handle_status_fn(inode, filp);
+	int ret = sel_open_handle_status_fn(inode, filp);
+	if (!ret && likely(ksu_selinux_hide_enabled) && is_seccomp_enabled() &&
+	    current_uid().val >= 10000 && likely(ksu_fake_status_page))
+		filp->private_data = ksu_fake_status_page;
+	return ret;
 }
 
 static void ksu_init_hook_sel_handle_status_ops_open()
@@ -400,8 +362,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
 
 void __init ksu_selinux_hide_init()
 {
-	ksu_selinux_hide_alloc_hazptr_slot();
-
 	// we init this on a kthread
 	kworker_poll(ksu_selinux_hide_init_thread, nullptr, 1000);
 
@@ -413,5 +373,6 @@ void __init ksu_selinux_hide_init()
 void __exit ksu_selinux_hide_exit()
 {
 	ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
+	rcu_barrier();
 }
 

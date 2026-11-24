@@ -9,7 +9,7 @@
  * published by the Free Software Foundation.
  */
 
-// selinux_hide's list, hand-rolled hazard pointers via C11 atomics
+// selinux_hide's list, O(1) RCU-protected open-addressed hash tables
 
 #ifndef __KSU_H_SELINUX_HIDE
 #define __KSU_H_SELINUX_HIDE
@@ -19,83 +19,147 @@ void ksu_selinux_hide_exit();
 
 static int sepol_expected_argc(u32 cmd);
 
-// flex array
-struct ksu_hide_buf {
-	size_t len;
-	char data[];
-} __attribute__((aligned(sizeof(size_t))));
+#define KSU_HIDE_MAX_ENTRIES   16384u
+#define KSU_HIDE_MAX_STRTAB    (1u << 20)
+#define KSU_HIDE_MAX_UR_LEN    128u
+#define KSU_HIDE_MAX_TYPE_LEN  256u
+#define KSU_HIDE_INLINE_LEN    16u
 
-// types
-// :type1:\0:type2:\0:type3:\0
-static struct ksu_hide_buf *ksu_hide_type_list __read_mostly = nullptr;
+struct ksu_hide_type_slot {
+	u64 inline_lo; // bytes [0..7], zero-padded
+	u64 inline_hi; // bytes [8..15], zero-padded
+	u32 hash;      // 0 == empty
+	u32 off;       // byte offset in strtab (used when len > 16)
+	u16 len;
+	u16 _pad;
+};
 
-// rules
-// :src1:\0:tgt1:\0:src2:\0:tgt2:\0:src3:\0:tgt3:\0
-static struct ksu_hide_buf *ksu_hide_rule_list __read_mostly = nullptr;
+struct ksu_hide_type_db {
+	struct rcu_head rcu;
+	u32 mask; // capacity - 1 (power of 2, always > 2 * count)
+	u32 count;
+	u32 str_used;
+	u32 str_off;
+	struct ksu_hide_type_slot slots[];
+};
+
+struct ksu_hide_rule_slot {
+	u32 h_pair; // 0 == empty
+	u32 h1;
+	u32 off1;
+	u32 off2;
+	u16 len1;
+	u16 len2;
+};
+
+struct ksu_hide_rule_db {
+	struct rcu_head rcu;
+	u32 mask; // capacity - 1 (power of 2, always > 2 * count)
+	u32 count;
+	u32 str_used;
+	u32 str_off;
+	struct ksu_hide_rule_slot slots[];
+};
+
+struct ksu_hide_rr_slot {
+	u32 seq;
+} ____cacheline_aligned_in_smp;
+
+static struct ksu_hide_type_db __rcu *ksu_hide_types __read_mostly = NULL;
+static struct ksu_hide_rule_db __rcu *ksu_hide_rules __read_mostly = NULL;
+static struct ksu_hide_rr_slot ksu_hide_rr[16];
 
 static DEFINE_MUTEX(selinux_hide_list_mutex);
 
-static struct ksu_hide_buf *__percpu *ksu_selinux_hide_hazptr_slot __read_mostly = nullptr;
-
-static inline void ksu_selinux_hide_alloc_hazptr_slot(void)
+static void ksu_hide_type_db_free_rcu(struct rcu_head *head)
 {
-	ksu_selinux_hide_hazptr_slot = alloc_percpu(struct ksu_hide_buf *);
+	kfree(container_of(head, struct ksu_hide_type_db, rcu));
+}
 
-	// asshole assert nofail.
-	if (!ksu_selinux_hide_hazptr_slot) {
-		__builtin_trap();
-		__builtin_unreachable();
+static void ksu_hide_rule_db_free_rcu(struct rcu_head *head)
+{
+	kfree(container_of(head, struct ksu_hide_rule_db, rcu));
+}
+
+static __always_inline bool ksu_hide_isspace(char c)
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static __always_inline u32 ksu_hide_hash_pack(const char *s, size_t len, u64 *lo_out, u64 *hi_out)
+{
+	u32 h = 2166136261u;
+	u64 lo = 0, hi = 0;
+	for (size_t i = 0; i < len; i++) {
+		u8 c = (u8)s[i];
+		h ^= c;
+		h *= 16777619u;
+		if (i < 8)
+			lo |= (u64)c << (i * 8);
+		else if (i < KSU_HIDE_INLINE_LEN)
+			hi |= (u64)c << ((i - 8) * 8);
 	}
+	*lo_out = lo;
+	*hi_out = hi;
+	return h ? h : 1u;
+}
 
-	unsigned int cpu;
-	for_each_possible_cpu(cpu) {
-		struct ksu_hide_buf **slot = per_cpu_ptr(ksu_selinux_hide_hazptr_slot, cpu);
-		pr_info("selinux_hide: hazptr_slot: 0x%lx cpu: %u \n", (uintptr_t)slot, cpu );
+static __always_inline u32 ksu_hide_mix_pair(u32 h1, u32 h2)
+{
+	u32 h = (h1 * 2654435761u) ^ (h2 * 2246822519u);
+	h ^= h >> 16;
+	return h ? h : 1u;
+}
+
+static __always_inline bool ksu_hide_type_lookup(const struct ksu_hide_type_db *db,
+						 const char *s, size_t len, u32 h, u64 lo, u64 hi)
+{
+	if (unlikely(!db || !db->count))
+		return false;
+
+	u32 mask = db->mask;
+	u32 idx = h & mask;
+	for (;;) {
+		const struct ksu_hide_type_slot *sl = &db->slots[idx];
+		u32 sh = sl->hash;
+		u64 diff = (u64)(sh ^ h) | (u64)((size_t)sl->len ^ len) |
+			   (sl->inline_lo ^ lo) | (sl->inline_hi ^ hi);
+		if (!diff) {
+			if (len <= KSU_HIDE_INLINE_LEN)
+				return true;
+			const char *strtab = (const char *)db + db->str_off;
+			if (!memcmp(strtab + sl->off + KSU_HIDE_INLINE_LEN, s + KSU_HIDE_INLINE_LEN,
+				    len - KSU_HIDE_INLINE_LEN))
+				return true;
+		}
+		if (!sh)
+			return false;
+		idx = (idx + 1) & mask;
 	}
 }
 
-// NOTE: can ret null on uninitialized state
-static inline struct ksu_hide_buf *ksu_selinux_hide_get_buf(struct ksu_hide_buf **g_buf)
+static __always_inline bool ksu_hide_rule_lookup(const struct ksu_hide_rule_db *db,
+						 const char *s1, size_t len1, u32 h1,
+						 const char *s2, size_t len2, u32 h2)
 {
-	// reader has to pin its own slot
-	preempt_disable();
-	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
-	struct ksu_hide_buf *buf;
+	if (unlikely(!db || !db->count))
+		return false;
 
-check_buf:
-	buf = __atomic_load_n(g_buf, __ATOMIC_ACQUIRE);
-	__atomic_store_n(slot, buf, __ATOMIC_RELEASE);
-
-	if (buf != __atomic_load_n(g_buf, __ATOMIC_SEQ_CST))
-		goto check_buf;
-
-	return buf;
-}
-
-static inline void ksu_selinux_hide_put_buf(struct ksu_hide_buf **unused)
-{
-	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
-	__atomic_store_n(slot, nullptr, __ATOMIC_RELEASE);
-	
-	preempt_enable();
-}
-
-static inline void ksu_selinux_hide_hazptr_free(struct ksu_hide_buf *old_ptr)
-{
-	if (!old_ptr)
-		return;
-
-	// acquire it on ALL cpus!
-	// only free it once ALL slots say that their slot no longer contains old ptr
-	// if a reader sleeps while owning a hazard slot, your phone is now a hand warmer.
-	unsigned int cpu;
-	for_each_possible_cpu(cpu) {
-		struct ksu_hide_buf **slot = per_cpu_ptr(ksu_selinux_hide_hazptr_slot, cpu);
-		while (__atomic_load_n(slot, __ATOMIC_ACQUIRE) == old_ptr)
-			cpu_relax();
+	const char *strtab = (const char *)db + db->str_off;
+	u32 hp = ksu_hide_mix_pair(h1, h2);
+	u32 mask = db->mask;
+	u32 idx = hp & mask;
+	for (;;) {
+		const struct ksu_hide_rule_slot *sl = &db->slots[idx];
+		if (!sl->h_pair)
+			return false;
+		if (sl->h_pair == hp && sl->h1 == h1 &&
+		    sl->len1 == len1 && sl->len2 == len2 &&
+		    !memcmp(strtab + sl->off1, s1, len1) &&
+		    !memcmp(strtab + sl->off2, s2, len2))
+			return true;
+		idx = (idx + 1) & mask;
 	}
-
-	kfree(old_ptr);
 }
 
 static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
@@ -107,213 +171,299 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 
 	int argc = sepol_expected_argc(cmd);
 
-	if (cmd == KSU_SEPOLICY_CMD_TYPE || cmd == KSU_SEPOLICY_CMD_TYPE_ATTR || cmd == KSU_SEPOLICY_CMD_TYPE_STATE || cmd == KSU_SEPOLICY_CMD_ATTR) {
-		
+	if (cmd == KSU_SEPOLICY_CMD_TYPE || cmd == KSU_SEPOLICY_CMD_TYPE_ATTR ||
+	    cmd == KSU_SEPOLICY_CMD_TYPE_STATE || cmd == KSU_SEPOLICY_CMD_ATTR) {
 		const char *name = args[0];
-		size_t needed_len = strlen(name) + 3; // :type:\0
+		size_t nlen = strlen(name);
+		if (!nlen || nlen > KSU_HIDE_MAX_TYPE_LEN)
+			return;
 
-		if (!ksu_hide_type_list)
-			goto skip_type_dup_check;
+		u64 lo = 0, hi = 0;
+		u32 h = ksu_hide_hash_pack(name, nlen, &lo, &hi);
+		struct ksu_hide_type_db *old_db = rcu_dereference_protected(
+			ksu_hide_types, lockdep_is_held(&selinux_hide_list_mutex));
+		if (ksu_hide_type_lookup(old_db, name, nlen, h, lo, hi))
+			return;
 
-		// anti duplicate
-		size_t offset = 0;
-		while (ksu_hide_type_list->len > offset) {
-			const char *current_type = ksu_hide_type_list->data + offset;
-
-			char tmp_buf[64];
-			snprintf(tmp_buf, sizeof(tmp_buf), ":%s:", name);
-
-			if (!strcmp(current_type, tmp_buf))
-				return;
-
-			offset = offset + strlen(current_type) + 1;
+		u32 old_count = old_db ? old_db->count : 0;
+		u32 old_used = old_db ? old_db->str_used : 0;
+		if (old_count >= KSU_HIDE_MAX_ENTRIES || nlen + 1 > KSU_HIDE_MAX_STRTAB - old_used) {
+			pr_err_ratelimited("selinux_hide: type table full\n");
+			return;
 		}
 
-	skip_type_dup_check:;
-		size_t old_len = (ksu_hide_type_list) ? ksu_hide_type_list->len : 0;
-		size_t new_total_len = old_len + needed_len;
+		u32 new_count = old_count + 1;
+		u32 new_cap = 32;
+		while (new_cap <= new_count * 2)
+			new_cap <<= 1;
 
-		struct ksu_hide_buf *new_ptr = kmalloc(sizeof(*new_ptr) + new_total_len, GFP_KERNEL | __GFP_NOFAIL);
-		new_ptr->len = new_total_len;
+		size_t new_str_off = offsetof(struct ksu_hide_type_db, slots) +
+				     (size_t)new_cap * sizeof(struct ksu_hide_type_slot);
+		u32 new_used = old_used + (u32)nlen + 1;
 
-		if (ksu_hide_type_list && old_len > 0)
-			memcpy(new_ptr->data, ksu_hide_type_list->data, old_len);
+		struct ksu_hide_type_db *new_db = kzalloc(new_str_off + new_used, GFP_KERNEL);
+		if (!new_db) {
+			pr_err_ratelimited("selinux_hide: OOM tracking type\n");
+			return;
+		}
 
-		char *w_ptr = new_ptr->data + old_len;
-		sprintf(w_ptr, ":%s:", name);
+		new_db->mask = new_cap - 1;
+		new_db->count = new_count;
+		new_db->str_used = new_used;
+		new_db->str_off = (u32)new_str_off;
 
-		struct ksu_hide_buf *old_ptr = __atomic_exchange_n(&ksu_hide_type_list, new_ptr, __ATOMIC_ACQ_REL);
-		ksu_selinux_hide_hazptr_free(old_ptr);
+		char *new_str = (char *)new_db + new_str_off;
+		if (old_db) {
+			memcpy(new_str, (const char *)old_db + old_db->str_off, old_used);
+			u32 old_cap = old_db->mask + 1;
+			for (u32 i = 0; i < old_cap; i++) {
+				if (!old_db->slots[i].hash)
+					continue;
+				u32 idx = old_db->slots[i].hash & new_db->mask;
+				while (new_db->slots[idx].hash)
+					idx = (idx + 1) & new_db->mask;
+				new_db->slots[idx] = old_db->slots[i];
+			}
+		}
 
-		pr_info("selinux_hide: tracking type: %s\n", w_ptr);
+		memcpy(new_str + old_used, name, nlen + 1);
+		u32 idx = h & new_db->mask;
+		while (new_db->slots[idx].hash)
+			idx = (idx + 1) & new_db->mask;
+		new_db->slots[idx].inline_lo = lo;
+		new_db->slots[idx].inline_hi = hi;
+		new_db->slots[idx].hash = h;
+		new_db->slots[idx].off = old_used;
+		new_db->slots[idx].len = (u16)nlen;
 
+		rcu_assign_pointer(ksu_hide_types, new_db);
+		if (old_db)
+			call_rcu(&old_db->rcu, ksu_hide_type_db_free_rcu);
+
+		pr_info("selinux_hide: tracking type: :%s:\n", name);
 
 	} else if (argc >= 2) {
-
 		if (!args[1])
 			return;
 
 		const char *src = args[0];
 		const char *tgt = args[1];
+		size_t slen = strlen(src);
+		size_t tlen = strlen(tgt);
+		if (!slen || !tlen || slen > KSU_HIDE_MAX_TYPE_LEN || tlen > KSU_HIDE_MAX_TYPE_LEN)
+			return;
 
-		size_t src_needed = strlen(src) + 3; // :src:\0
-		size_t tgt_needed = strlen(tgt) + 3; // :tgt:\0
-		size_t needed_len = src_needed + tgt_needed;
+		u64 dummy_lo, dummy_hi;
+		u32 h1 = ksu_hide_hash_pack(src, slen, &dummy_lo, &dummy_hi);
+		u32 h2 = ksu_hide_hash_pack(tgt, tlen, &dummy_lo, &dummy_hi);
+		struct ksu_hide_rule_db *old_db = rcu_dereference_protected(
+			ksu_hide_rules, lockdep_is_held(&selinux_hide_list_mutex));
+		if (ksu_hide_rule_lookup(old_db, src, slen, h1, tgt, tlen, h2))
+			return;
 
-		if (!ksu_hide_rule_list)
-			goto skip_rule_dup_check;
-
-		// anti duplicate
-		size_t offset = 0;
-		while (ksu_hide_rule_list->len > offset) {
-			const char *src_chk = ksu_hide_rule_list->data + offset;
-			size_t src_sz = strlen(src_chk) + 1; // for \0
-
-			const char *tgt_chk = src_chk + src_sz;
-			size_t tgt_sz = strlen(tgt_chk) + 1; // for \0
-
-			char src_buf[64], tgt_buf[64];
-			snprintf(src_buf, sizeof(src_buf), ":%s:", src);
-			snprintf(tgt_buf, sizeof(tgt_buf), ":%s:", tgt);
-
-			if (!strcmp(src_chk, src_buf) && !strcmp(tgt_chk, tgt_buf))
-				return;
-
-			offset = offset + src_sz + tgt_sz;
+		u32 old_count = old_db ? old_db->count : 0;
+		u32 old_used = old_db ? old_db->str_used : 0;
+		size_t needed = slen + 1 + tlen + 1;
+		if (old_count >= KSU_HIDE_MAX_ENTRIES || needed > KSU_HIDE_MAX_STRTAB - old_used) {
+			pr_err_ratelimited("selinux_hide: rule table full\n");
+			return;
 		}
 
-	skip_rule_dup_check:;
-		size_t old_len = (ksu_hide_rule_list) ? ksu_hide_rule_list->len : 0;
-		size_t new_total_len = old_len + needed_len;
+		u32 new_count = old_count + 1;
+		u32 new_cap = 64;
+		while (new_cap <= new_count * 2)
+			new_cap <<= 1;
 
-		struct ksu_hide_buf *new_ptr = kmalloc(sizeof(*new_ptr) + new_total_len, GFP_KERNEL | __GFP_NOFAIL);
-		new_ptr->len = new_total_len;
+		size_t new_str_off = offsetof(struct ksu_hide_rule_db, slots) +
+				     (size_t)new_cap * sizeof(struct ksu_hide_rule_slot);
+		u32 new_used = old_used + (u32)needed;
 
-		if (ksu_hide_rule_list && old_len > 0)
-			memcpy(new_ptr->data, ksu_hide_rule_list->data, old_len);
+		struct ksu_hide_rule_db *new_db = kzalloc(new_str_off + new_used, GFP_KERNEL);
+		if (!new_db) {
+			pr_err_ratelimited("selinux_hide: OOM tracking rule\n");
+			return;
+		}
 
-		char *w_ptr_src = new_ptr->data + old_len;
-		sprintf(w_ptr_src, ":%s:", src);
+		new_db->mask = new_cap - 1;
+		new_db->count = new_count;
+		new_db->str_used = new_used;
+		new_db->str_off = (u32)new_str_off;
 
-		char *w_ptr_tgt = w_ptr_src + strlen(w_ptr_src) + 1;
-		sprintf(w_ptr_tgt, ":%s:", tgt);
+		char *new_str = (char *)new_db + new_str_off;
+		if (old_db) {
+			memcpy(new_str, (const char *)old_db + old_db->str_off, old_used);
+			u32 old_cap = old_db->mask + 1;
+			for (u32 i = 0; i < old_cap; i++) {
+				if (!old_db->slots[i].h_pair)
+					continue;
+				u32 idx = old_db->slots[i].h_pair & new_db->mask;
+				while (new_db->slots[idx].h_pair)
+					idx = (idx + 1) & new_db->mask;
+				new_db->slots[idx] = old_db->slots[i];
+			}
+		}
 
-		struct ksu_hide_buf *old_ptr = __atomic_exchange_n(&ksu_hide_rule_list, new_ptr, __ATOMIC_ACQ_REL);
-		ksu_selinux_hide_hazptr_free(old_ptr);
+		u32 off1 = old_used;
+		u32 off2 = old_used + (u32)slen + 1;
+		memcpy(new_str + off1, src, slen + 1);
+		memcpy(new_str + off2, tgt, tlen + 1);
 
-		pr_info("selinux_hide: tracking rule: %s %s\n", w_ptr_src, w_ptr_tgt);
+		u32 hp = ksu_hide_mix_pair(h1, h2);
+		u32 idx = hp & new_db->mask;
+		while (new_db->slots[idx].h_pair)
+			idx = (idx + 1) & new_db->mask;
+		new_db->slots[idx].h_pair = hp;
+		new_db->slots[idx].h1 = h1;
+		new_db->slots[idx].off1 = off1;
+		new_db->slots[idx].off2 = off2;
+		new_db->slots[idx].len1 = (u16)slen;
+		new_db->slots[idx].len2 = (u16)tlen;
 
+		rcu_assign_pointer(ksu_hide_rules, new_db);
+		if (old_db)
+			call_rcu(&old_db->rcu, ksu_hide_rule_db_free_rcu);
+
+		pr_info("selinux_hide: tracking rule: :%s: :%s:\n", src, tgt);
+	}
+}
+
+static __always_inline const char *ksu_extract_type_token(const char *p, const char *end,
+							  const char **type_out, size_t *len_out)
+{
+	*type_out = NULL;
+	*len_out = 0;
+
+	// 1st field: user (bounded; stops at ':', NUL, or whitespace)
+	const char *lim = ((size_t)(end - p) > KSU_HIDE_MAX_UR_LEN) ? p + KSU_HIDE_MAX_UR_LEN : end;
+	while (p < lim && (u8)*p > ' ' && *p != ':')
+		p++;
+	while (p < lim && *p && *p != ':' && !ksu_hide_isspace(*p))
+		p++;
+	if (p >= end || *p != ':')
+		return p;
+	p++;
+
+	// 2nd field: role (bounded)
+	lim = ((size_t)(end - p) > KSU_HIDE_MAX_UR_LEN) ? p + KSU_HIDE_MAX_UR_LEN : end;
+	while (p < lim && (u8)*p > ' ' && *p != ':')
+		p++;
+	while (p < lim && *p && *p != ':' && !ksu_hide_isspace(*p))
+		p++;
+	if (p >= end || *p != ':')
+		return p;
+	p++;
+
+	// 3rd field: type (bounded; stops right at 3rd ':', NUL, or whitespace — never scans MLS)
+	const char *t_start = p;
+	lim = ((size_t)(end - p) > KSU_HIDE_MAX_TYPE_LEN) ? p + KSU_HIDE_MAX_TYPE_LEN : end;
+	while (p < lim && (u8)*p > ' ' && *p != ':')
+		p++;
+	while (p < lim && *p && *p != ':' && !ksu_hide_isspace(*p))
+		p++;
+	if (p < end && *p && *p != ':' && !ksu_hide_isspace(*p))
+		return p;
+
+	size_t t_len = (size_t)(p - t_start);
+	if (t_len) {
+		*type_out = t_start;
+		*len_out = t_len;
+	}
+	return p;
+}
+
+// Core lookup; when mutate == true, performs branchless in-place tail invalidation on writable buffers.
+static __always_inline char *ksu_find_hidden_type_core(char *str, size_t limit_in,
+						       const bool types_only, const bool mutate)
+{
+	if (unlikely(!str || !limit_in))
+		return NULL;
+
+	const char *p = str;
+	const char *end = str + limit_in;
+	const char *t1 = NULL, *t2 = NULL;
+	size_t t1_len = 0, t2_len = 0;
+
+	while (p < end && ksu_hide_isspace(*p))
+		p++;
+	p = ksu_extract_type_token(p, end, &t1, &t1_len);
+
+	if (!types_only) {
+		// Advance past remainder of token 1 to the whitespace before token 2
+		for (;;) {
+			while (p < end && (u8)*p > ' ')
+				p++;
+			if (p >= end || !*p || ksu_hide_isspace(*p))
+				break;
+			p++;
+		}
+		while (p < end && ksu_hide_isspace(*p))
+			p++;
+		if (p < end && *p)
+			ksu_extract_type_token(p, end, &t2, &t2_len);
 	}
 
-	return;
+	if (!t1 && !t2)
+		return NULL;
+
+	u64 lo1 = 0, hi1 = 0, lo2 = 0, hi2 = 0;
+	u32 h1 = t1 ? ksu_hide_hash_pack(t1, t1_len, &lo1, &hi1) : 0;
+	u32 h2 = (!types_only && t2) ? ksu_hide_hash_pack(t2, t2_len, &lo2, &hi2) : 0;
+	char *hit = NULL;
+	size_t hit_len = 0;
+
+	rcu_read_lock();
+	const struct ksu_hide_type_db *types = rcu_dereference(ksu_hide_types);
+	bool hit1 = t1 && ksu_hide_type_lookup(types, t1, t1_len, h1, lo1, hi1);
+	if (types_only) {
+		hit = hit1 ? (char *)t1 : NULL;
+		hit_len = hit1 ? t1_len : 0;
+	} else {
+		bool hit2 = t2 && ksu_hide_type_lookup(types, t2, t2_len, h2, lo2, hi2);
+		bool hit_rule = false;
+		if (t1 && t2) {
+			const struct ksu_hide_rule_db *rules = rcu_dereference(ksu_hide_rules);
+			hit_rule = ksu_hide_rule_lookup(rules, t1, t1_len, h1, t2, t2_len, h2);
+		}
+		if (hit1) {
+			hit = (char *)t1;
+			hit_len = t1_len;
+		} else if (hit2 || hit_rule) {
+			hit = (char *)t2;
+			hit_len = t2_len;
+		}
+	}
+	rcu_read_unlock();
+
+	if (mutate) {
+		static const char tbl[] = "@!\"#$%&'()*+,=>?apbqcresdtfvgwhx";
+		char *slot_ptr = hit ? hit : (char *)(t1 ? t1 : t2);
+		size_t slot_len = hit ? hit_len : (t1 ? t1_len : t2_len);
+		u32 is_hit = (u32)(hit != NULL);
+		u32 cpu_slot = task_cpu(current) & 15u;
+		u32 seq = READ_ONCE(ksu_hide_rr[cpu_slot].seq);
+		u32 rr = (seq + is_hit) & 15u;
+		WRITE_ONCE(ksu_hide_rr[cpu_slot].seq, rr);
+		size_t idx_last = slot_len - 1;
+		size_t idx_prev = (slot_len >= 3) ? (slot_len - 2) : idx_last;
+		u8 m = (u8)(0u - is_hit);
+		u8 cur_prev = (u8)READ_ONCE(slot_ptr[idx_prev]);
+		u8 cur_last = (u8)READ_ONCE(slot_ptr[idx_last]);
+		u8 new_prev = (u8)tbl[rr + 16];
+		u8 new_last = (u8)tbl[rr];
+		WRITE_ONCE(slot_ptr[idx_prev], (char)(cur_prev ^ ((cur_prev ^ new_prev) & m)));
+		WRITE_ONCE(slot_ptr[idx_last], (char)(cur_last ^ ((cur_last ^ new_last) & m)));
+	}
+	return hit;
+}
+
+static __always_inline void ksu_hide_context_inplace(char *str, size_t limit_in, const bool types_only)
+{
+	ksu_find_hidden_type_core(str, limit_in, types_only, true);
 }
 
 static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
 {
-	if (!str || !limit_in)
-		return false;
-
-	kick_all_cpus_sync();
-
-	// normalize input up to \0
-	size_t limit = strnlen(str, limit_in);
-	if (!limit) // null first char?!
-		return false;
-
-{ // scope++
-	struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
-	if (unlikely(!type_buf))
-		goto check_rule;
-
-	size_t test_limit = limit;
-	const char *space = strnchr(str, limit, ' ');
-	if (space) {
-		test_limit = space - str;
-		const char *space2 = strnchr(space + 1, limit, ' ');
-		if (space2)
-			test_limit = space2 - str;
-	}
-
-	size_t offset = 0;
-	while (type_buf->len > offset) {
-		const char *current_entry = type_buf->data + offset;
-
-		if (strnstr(str, current_entry, test_limit))
-			return true;
-
-		offset = offset + strlen(current_entry) + 1;
-	}
-} // scope--
-
-check_rule:
-	if (types_only)
-		return false;
-
-	// double strstr
-	const char *str2 = strnchr(str, limit, ' ');
-	if (!str2)
-		return false;
-
-{ // scope++
-	struct ksu_hide_buf *rule_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_rule_list);
-	if (unlikely(!rule_buf))
-		return false;
-	
-	size_t offset = 0;
-	while (rule_buf->len > offset) {
-		const char *src_rule = rule_buf->data + offset;
-		size_t src_sz = strlen(src_rule) + 1;
-
-		const char *tgt_rule = src_rule + src_sz;
-		size_t tgt_sz = strlen(tgt_rule) + 1;
-
-		if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str)))
-			return true;
-
-		offset = offset + src_sz + tgt_sz;
-	}
-} // scope--
-	return false;
+	return ksu_find_hidden_type_core(str, limit_in, types_only, false) != NULL;
 }
 
-static __always_inline void replace_after_second_colon(char *str, size_t bound)
-{
-	if (!str)
-		return;
-
-	const char *first = __builtin_memchr(str, ':', bound);
-	if (!first)
-		return;
-
-	char *second = __builtin_memchr(first + 1, ':', bound - (first + 1 - str));
-	if (!second || !second[1] || !second[2])
-		return;
-
-	if (second[2] != '6')
-		second[2] = '6';
-	else
-		second[2] = '7';
-}
-
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpragmas"
-#pragma GCC diagnostic ignored "-Walloca"
-static noinline void do_useless_alloc(size_t sz)
-{
-	char random[4];
-	get_random_bytes((void *)&random, 4);
-
-	uint8_t *s = (uint8_t *)&random;
-	int n = ((s[0] ?: 64) + (s[1] ?: 32) + (s[2] ?: 16) + (s[3] ?: 8)) / 2;
-	char *stack = __builtin_alloca(n);
-
-	if (sz > 256)
-		sz = 256;
-
-	char *heap __zoffstack(sz * 4 + n);
-	memset_explicit(heap, s[0], sz * 4 + n);
-	memset_explicit(stack, s[1], n);
-}
-#pragma GCC diagnostic pop
-
-#endif
+#endif // __KSU_H_SELINUX_HIDE

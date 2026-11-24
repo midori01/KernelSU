@@ -34,28 +34,15 @@ struct page *sh_selinux_kernel_status_page(struct selinux_state *state)
 struct page *sh_selinux_kernel_status_page(void)
 #endif
 {
-	if (unlikely(!ksu_selinux_hide_enabled))
-		goto orig_page;
-
-	if (!is_seccomp_enabled())
-		goto orig_page;
-
-	if (current_uid().val < 10000)
-		goto orig_page;
-
-	assume(!!ksu_fake_status_page);
-	if (unlikely(!ksu_fake_status_page))
-		goto orig_page;
-
-	pr_info_ratelimited("selinux_hide: selinux_kernel_status_page: served fake_page\n");
-	return ksu_fake_status_page;
-
-orig_page:
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
-	return selinux_kernel_status_page(&selinux_state);
+	struct page *page = selinux_kernel_status_page(&selinux_state);
 #else
-	return selinux_kernel_status_page();
+	struct page *page = selinux_kernel_status_page();
 #endif
+	if (likely(page) && likely(ksu_selinux_hide_enabled) && is_seccomp_enabled() &&
+	    current_uid().val >= 10000 && likely(ksu_fake_status_page))
+		return ksu_fake_status_page;
+	return page;
 }
 
 static void patch_branch_sel_open_handle_status(void)
@@ -93,16 +80,10 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
 	if (IS_ERR(data))
 		return data;
 
-	if (ino == SEL_CONTEXT && ksu_should_destroy_context(data, size, true)) {
-		pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
-		do_useless_alloc(size);
-		return ERR_PTR(-EINVAL);
-	}
-
-	if (ino == SEL_ACCESS && ksu_should_destroy_context(data, size, false)) {
-		pr_info("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
-		replace_after_second_colon(data, size);
-	}
+	if (ino == SEL_CONTEXT)
+		ksu_hide_context_inplace(data, size, true);
+	else if (ino == SEL_ACCESS)
+		ksu_hide_context_inplace(data, size, false);
 	return data;
 
 skip_destroy:;
@@ -245,7 +226,8 @@ hook_classic:
 	ksu_init_hook_transaction_ops_write();
 }
 
-static __always_inline int should_ret_einval(const char *scontext, u32 scontext_len)
+static __always_inline int sh_prepare_setxattr_ctx(const char **scontext_p, u32 scontext_len,
+						   char *kbuf, size_t kbuf_size)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
 		return 0;
@@ -256,12 +238,22 @@ static __always_inline int should_ret_einval(const char *scontext, u32 scontext_
 	if (current_uid().val < 10000)
 		return 0;
 
-	if (!ksu_should_destroy_context((char *)scontext, scontext_len, true))
+	const char *scontext = *scontext_p;
+	if (!scontext || !scontext_len)
 		return 0;
 
-	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, scontext);
-	do_useless_alloc(scontext_len);
-	return -EINVAL;
+	if (likely(scontext_len < kbuf_size)) {
+		memcpy(kbuf, scontext, scontext_len);
+		kbuf[scontext_len] = '\0';
+		ksu_hide_context_inplace(kbuf, scontext_len, true);
+		*scontext_p = kbuf;
+		return 0;
+	}
+
+	if (ksu_should_destroy_context((char *)scontext, scontext_len, true))
+		return -EINVAL;
+
+	return 0;
 }
 
 
@@ -269,7 +261,8 @@ static void *security_context_to_sid_core_fn __read_mostly = nullptr;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
 static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
+	char kbuf[256];
+	int fret = sh_prepare_setxattr_ctx(&scontext, scontext_len, kbuf, sizeof(kbuf));
 	if (fret)
 		return fret;
 
@@ -279,7 +272,8 @@ static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, 
 #else
 static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
+	char kbuf[256];
+	int fret = sh_prepare_setxattr_ctx(&scontext, scontext_len, kbuf, sizeof(kbuf));
 	if (fret)
 		return fret;
 
@@ -291,7 +285,8 @@ static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 sco
 #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
+	char kbuf[256];
+	int fret = sh_prepare_setxattr_ctx(&scontext, scontext_len, kbuf, sizeof(kbuf));
 	if (fret)
 		return fret;
 
@@ -303,7 +298,8 @@ __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_ss
 #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
+	char kbuf[256];
+	int fret = sh_prepare_setxattr_ctx(&scontext, scontext_len, kbuf, sizeof(kbuf));
 	if (fret)
 		return fret;
 
@@ -315,7 +311,8 @@ __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_g
 #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
 __overloaded static int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
+	char kbuf[256];
+	int fret = sh_prepare_setxattr_ctx(&scontext, scontext_len, kbuf, sizeof(kbuf));
 	if (fret)
 		return fret;
 
