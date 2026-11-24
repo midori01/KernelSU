@@ -36,6 +36,7 @@
  *	- wire up sys_faccessat->user_path_at_empty branch for < 4.17. (261119)
  *	- wire up sys_faccessat->user_path_at branch for < 4.2. (261121)
  *	- overload do_execve_common for < 3.19. (261122)
+ *	- wire up sys_faccessat->user_path_at branch for >= 6.11, do_faccessat can get inlined. (261229)
  *
  * NOTES:
  *	- not everyone is expected to understand how this works.
@@ -108,6 +109,14 @@ __notail asmlinkage long ksu_do_faccessat(int dfd, const char __user *filename, 
 	return ksu_do_faccessat(dfd, filename, mode);
 }
 #endif // 5.7+ || faccessat2
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+__notail asmlinkage int ksu_user_path_at(int dfd, const char __user *filename, unsigned flags, struct path *path)
+{
+	ksu_handle_faccessat(&dfd, &filename, nullptr, nullptr);
+	return ksu_user_path_at(dfd, filename, flags, path);
+}
+#endif // >= 6.11
 
 // vfs_statx, vfs_fstatat
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0) || defined(KSU_HAS_VFS_STATX2)
@@ -298,6 +307,34 @@ unhook_sct:
 #endif
 	return ret;
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+static int bl_hook_user_path_at(void)
+{
+	int ret;
+	uintptr_t trampoline = 0x0;
+	uintptr_t target_callsite = syscall_lookup("sys_faccessat");
+	uintptr_t symbol_addr = kallsyms_lookup_retry("user_path_at");
+	if (!symbol_addr)
+		return -ENOENT;
+
+	// patch our hook handler first
+	ret = self_patch_hook(ksu_user_path_at, symbol_addr);
+	if (ret)
+		return ret;
+
+	ret = arm64_branch_patch_trampolined_reusable(&trampoline, target_callsite, symbol_addr, (uintptr_t)&ksu_user_path_at);
+	pr_info("hook_site: sys_faccessat->user_path_at ret: %d \n", ret);
+	if (ret)
+		return ret;
+
+	restore_syscall((void *)&aarch64_faccessat, __AARCH64_faccessat, (void *)hook_aarch64_faccessat, native_sct);
+#if defined(CONFIG_COMPAT)
+	restore_syscall((void *)&armeabi_faccessat, __ARMEABI_faccessat, (void *)hook_armeabi_faccessat, compat_sct);
+#endif
+	return 0;
+}
+#endif // >= 6.11
 
 static int bl_hook_vfs_statx(void)
 {
@@ -550,14 +587,21 @@ static int bl_hook_execve(void)
 
 static int bl_hack_init_thread(void *data)
 {
+	extern char hook_type[];
 	if (READ_ONCE(ksu_input_hook))
 		return -EAGAIN;
 
 	bool faccessat = !!!bl_hook_faccessat();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+	if (!faccessat)
+		faccessat = !!!bl_hook_user_path_at();
+#endif
 	bool newfstatat = !!!bl_hook_newfstatat();
 	bool execve = !!!bl_hook_execve();
 
 	pr_info("branch_link: done! faccessat: %s newfstatat: %s execve: %s\n", (faccessat) ? "ok" : "fail", (newfstatat) ? "ok" : "fail", (execve) ? "ok" : "fail");
+
+	hook_type[12] = 48 + faccessat + newfstatat + execve;
 
 	dotted_kallsyms_destroy_hash_array();
 	return 0;

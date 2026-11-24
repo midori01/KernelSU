@@ -323,10 +323,10 @@ static __always_inline void ksu_sucompat_user_execve(const char __user **filenam
 		return;
 
 	write_sulog('x');
+	ksu_sulog_emit_sucompat_post(nullptr, *filename_user, argv);
 	if (!!escape_with_root_profile())
 		return;
 
-	ksu_sulog_emit_sucompat_post(nullptr, *filename_user, argv);
 	int ret = ksyscall_execve_ksud(syscall_name, argv, envp);
 	if (!ret)
 		return;
@@ -442,10 +442,10 @@ static __always_inline void ksu_sucompat_kernel_execve(int *restrict fd, void **
 		return;
 
 	write_sulog('x');
+	ksu_sulog_emit_sucompat_post(*filename_ptr, nullptr, u_argv);
 	if (!!escape_with_root_profile())
 		return;
 
-	ksu_sulog_emit_sucompat_post(*filename_ptr, nullptr, u_argv);
 	int ret = ksyscall_execve_ksud(function_name, u_argv, u_envp);
 	if (!ret)
 		return;

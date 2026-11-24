@@ -15,12 +15,15 @@ static bool ksu_selinux_hide_enabled __read_mostly;
 static bool ksu_selinux_hide_dmesg __read_mostly;
 static u32 cached_su_sid;
 static u32 priv_app_sid __read_mostly = 0;
+static u32 system_file_sid __read_mostly = 0;
 
 static int ksu_selinux_get_sids(void)
 {
 	int err = security_secctx_to_secid("u:r:priv_app:s0:c512,c768", strlen("u:r:priv_app:s0:c512,c768"), &priv_app_sid);
 	if (!err)
 		pr_info("selinux_hide: priv_app_sid: %u\n", priv_app_sid);
+
+	security_secctx_to_secid("u:object_r:system_file:s0", strlen("u:object_r:system_file:s0"), &system_file_sid);
 
 	if (!priv_app_sid)
 		return -1;
@@ -32,6 +35,11 @@ static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
 		return;
+
+	if (ksu_file_sid && *tsid == ksu_file_sid && system_file_sid) {
+		*tsid = system_file_sid;
+		return;
+	}
 
 	assume(!!priv_app_sid);
 	if (unlikely(!priv_app_sid))

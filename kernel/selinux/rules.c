@@ -827,6 +827,7 @@ static int handle_sepolicy_fn(void *data)
 
 		cmd_index++;
 	}
+	ret = 0;
 
 out:
 	*(int *)(ctx->ctx_success_cmd_count) = success_cmd_count;
