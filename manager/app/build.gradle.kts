@@ -152,6 +152,12 @@ android {
 
         buildConfigField("boolean", "IS_PR_BUILD", isPrBuild.toString())
         buildConfigField("long", "BUILD_TIME", "${managerBuildTime}L")
+        val lkmSources = project.findProperty("LKM_SOURCES")?.toString().orEmpty()
+            .filter { it.isLetterOrDigit() || it in " =,+-" }
+        val lkmRepo = project.findProperty("LKM_REPO")?.toString()
+            ?.filter { it.isLetterOrDigit() || it in "/-_." }?.ifEmpty { null } ?: "midori01/KernelSU"
+        buildConfigField("String", "LKM_SOURCES", "\"$lkmSources\"")
+        buildConfigField("String", "LKM_REPO", "\"$lkmRepo\"")
         resValue("string", "app_name", managerName)
 
         externalNativeBuild {
