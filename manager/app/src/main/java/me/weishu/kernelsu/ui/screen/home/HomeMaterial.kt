@@ -2299,6 +2299,7 @@ private fun previewHomeScreenState(
     ksuVersion = ksuVersion,
     lkmMode = lkmMode,
     isLkmBundled = lkmMode == true,
+    lkmVariant = null,
     isManager = true,
     isManagerPrBuild = false,
     isKernelPrBuild = false,
