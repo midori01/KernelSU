@@ -55,7 +55,7 @@ fun ColorPaletteScreen() {
         onSetScrollAnimation = viewModel::setScrollAnimation,
         onSetEnableBlur = viewModel::setEnableBlur,
         onSetEnableFloatingBottomBar = viewModel::setEnableFloatingBottomBar,
-        onSetEnableNavigationBadge = viewModel::setEnableNavigationBadge,
+        onSetEnableModuleUpdateBadge = viewModel::setEnableModuleUpdateBadge,
         onSetEnablePredictiveBack = {
             viewModel.setEnablePredictiveBack(it)
             KernelSUApplication.setEnableOnBackInvokedCallback(context.applicationInfo, it)

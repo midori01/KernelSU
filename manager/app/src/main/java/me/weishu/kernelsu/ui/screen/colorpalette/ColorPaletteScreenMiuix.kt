@@ -335,10 +335,12 @@ fun ColorPaletteScreenMiuix(
                             onSelectedIndexChange = { actions.onSetEnableFloatingBottomBar(it == 1) },
                         )
                         SwitchPreference(
-                            title = stringResource(id = R.string.settings_navigation_badge),
-                            summary = stringResource(id = R.string.settings_navigation_badge_summary),
-                            checked = uiState.enableNavigationBadge,
-                            onCheckedChange = actions.onSetEnableNavigationBadge,
+                            title = stringResource(id = R.string.settings_module_update_badge),
+                            summary = stringResource(id = R.string.settings_module_update_badge_summary),
+                            checked = uiState.enableModuleUpdateBadge,
+                            onCheckedChange = {
+                                actions.onSetEnableModuleUpdateBadge(it)
+                            }
                         )
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                             SwitchPreference(
