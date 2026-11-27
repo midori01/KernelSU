@@ -32,6 +32,7 @@ import me.weishu.kernelsu.ui.LocalKernelTool
 import me.weishu.kernelsu.ui.LocalMainPagerState
 import me.weishu.kernelsu.ui.component.FloatingBottomBar
 import me.weishu.kernelsu.ui.component.FloatingBottomBarItem
+import me.weishu.kernelsu.ui.component.LocalFloatingBottomBarIsCopy
 import me.weishu.kernelsu.ui.theme.LocalEnableFloatingBottomBar
 import me.weishu.kernelsu.ui.theme.LocalEnableFloatingBottomBarBlur
 import top.yukonga.miuix.kmp.basic.Badge
@@ -68,6 +69,8 @@ fun BottomBarMiuix(
     val enableFloatingBottomBarBlur = LocalEnableFloatingBottomBarBlur.current
     val currentKernelTool = LocalKernelTool.current
     val haptic = LocalHapticFeedback.current
+    val settingsRepo = remember { SettingsRepositoryImpl() }
+    var showTips by remember { mutableStateOf(!settingsRepo.bottomBarToolTipsShown) }
     var showToolSelectDialog by remember { mutableStateOf(false) }
 
     val items = BottomBarDestination.entries.mapIndexed { index, destination ->
@@ -89,10 +92,23 @@ fun BottomBarMiuix(
     if (!enableFloatingBottomBar) {
         GlassNavigationBar(
             items = items.mapIndexed { index, item ->
+                val navBadge = rememberNavigationBadge(index, navigationBadge)
                 GlassNavigationItem(
                     icon = item.icon,
                     label = item.label,
-                    badge = rememberNavigationBadge(index, navigationBadge),
+                    badge = if (index == 2 && showTips) {
+                        {
+                            navBadge?.invoke()
+                            KernelToolTipsMiuix(
+                                onDismiss = {
+                                    showTips = false
+                                    settingsRepo.bottomBarToolTipsShown = true
+                                }
+                            )
+                        }
+                    } else {
+                        navBadge
+                    },
                 )
             },
             selectedIndex = mainState.selectedPage,
@@ -115,6 +131,8 @@ fun BottomBarMiuix(
                 val isKernelTool = index == 2
                 if (isKernelTool) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    settingsRepo.bottomBarToolTipsShown = true
+                    showTips = false
                     showToolSelectDialog = true
                 }
                 isKernelTool
@@ -142,6 +160,14 @@ fun BottomBarMiuix(
                     } else {
                         icon()
                     }
+                    if (index == 2 && showTips && !LocalFloatingBottomBarIsCopy.current) {
+                        KernelToolTipsMiuix(
+                            onDismiss = {
+                                showTips = false
+                                settingsRepo.bottomBarToolTipsShown = true
+                            }
+                        )
+                    }
                     Text(
                         text = item.label,
                         fontSize = 11.sp,
@@ -159,7 +185,9 @@ fun BottomBarMiuix(
         show = showToolSelectDialog,
         currentTool = currentKernelTool,
         onSelected = { tool ->
-            SettingsRepositoryImpl().bottomBarKernelTool = tool.id
+            settingsRepo.bottomBarKernelTool = tool.id
+            settingsRepo.bottomBarToolTipsShown = true
+            showTips = false
         },
         onDismissRequest = {
             showToolSelectDialog = false
