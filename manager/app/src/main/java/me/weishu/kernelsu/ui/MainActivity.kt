@@ -112,6 +112,7 @@ import me.weishu.kernelsu.ui.screen.templateeditor.TemplateEditorScreen
 import me.weishu.kernelsu.ui.screen.kconfig.KconfigScreen
 import me.weishu.kernelsu.ui.screen.kallsyms.KallsymsScreen
 import me.weishu.kernelsu.ui.screen.kernelmodule.KernelModuleScreen
+import me.weishu.kernelsu.ui.screen.crashlog.CrashLogScreen
 import me.weishu.kernelsu.ui.theme.KernelSUTheme
 import me.weishu.kernelsu.ui.theme.LocalClassicUi
 import me.weishu.kernelsu.ui.theme.LocalColorMode
@@ -293,6 +294,9 @@ open class MainActivity : ComponentActivity() {
                             }
                             entry<Route.KernelModule>(swipeDismiss = swipeDismiss) { key ->
                                 GlassSearchRoute(active = navigator.current() == key) { KernelModuleScreen() }
+                            }
+                            entry<Route.CrashLog>(swipeDismiss = swipeDismiss) { key ->
+                                GlassSearchRoute(active = navigator.current() == key) { CrashLogScreen() }
                             }
                             entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
                             entry<Route.AppProfileTemplate>(swipeDismiss = swipeDismiss) { AppProfileTemplateScreen() }
