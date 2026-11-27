@@ -106,6 +106,12 @@ fun SettingPagerMiuix(
                                 checked = uiState.checkModuleUpdate,
                                 onCheckedChange = actions.onSetCheckModuleUpdate
                             )
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_check_ksu_driver_update),
+                                summary = stringResource(R.string.settings_check_ksu_driver_update_summary),
+                                checked = uiState.checkKsuDriverUpdate,
+                                onCheckedChange = actions.onSetCheckKsuDriverUpdate
+                            )
                         }
                     }
 
@@ -225,6 +231,21 @@ fun SettingPagerMiuix(
                                 enabled = uiState.selinuxHideStatus == "supported",
                                 checked = uiState.isSelinuxHideEnabled,
                                 onCheckedChange = actions.onSetSelinuxHideEnabled
+                            )
+
+                            val selinuxSummary = when (uiState.selinuxStatus) {
+                                "Enforcing" -> stringResource(R.string.selinux_status_enforcing)
+                                "Permissive" -> stringResource(R.string.selinux_status_permissive)
+                                "Disabled" -> stringResource(R.string.selinux_status_disabled)
+                                else -> stringResource(R.string.selinux_status_unknown)
+                            }
+                            val selinuxEnabled = uiState.selinuxStatus == "Enforcing" || uiState.selinuxStatus == "Permissive"
+                            SwitchPreference(
+                                title = stringResource(id = R.string.settings_selinux_enforcing),
+                                summary = selinuxSummary,
+                                enabled = selinuxEnabled,
+                                checked = uiState.isSelinuxEnforcing,
+                                onCheckedChange = actions.onSetSelinuxEnforcing
                             )
 
                             val sulogSummary = when (uiState.sulogStatus) {
