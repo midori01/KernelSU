@@ -142,9 +142,7 @@ internal fun NavigationRailMaterial(
                                 showToolSelectDialog = true
                             } else if (up != null) {
                                 up.consume()
-                                if (!selected) {
-                                    mainPagerState.animateToPage(index)
-                                }
+                                mainPagerState.animateToPage(index)
                             }
                         }
                     }
@@ -152,9 +150,7 @@ internal fun NavigationRailMaterial(
                 railExpanded = expanded,
                 selected = selected,
                 onClick = {
-                    if (!selected) {
-                        mainPagerState.animateToPage(index)
-                    }
+                    mainPagerState.animateToPage(index)
                 },
                 icon = {
                     NavigationIconWithBadge(
