@@ -56,21 +56,17 @@ import me.weishu.kernelsu.ui.component.SearchStatus
 import me.weishu.kernelsu.ui.component.bottombar.KernelTool
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolNavigationIconMaterial
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTitleDropdownMaterial
+import me.weishu.kernelsu.ui.component.bottombar.RegisterTabReselect
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTopAppBarMiuix
 import me.weishu.kernelsu.ui.component.material.ExpressiveScaffold
 import me.weishu.kernelsu.ui.component.material.SearchAppBar
 import me.weishu.kernelsu.ui.component.material.TopBarBackButton
-import me.weishu.kernelsu.ui.component.miuix.SearchBar
-import me.weishu.kernelsu.ui.component.miuix.SearchBarFake
-import me.weishu.kernelsu.ui.component.miuix.SearchBox
 import me.weishu.kernelsu.ui.component.miuix.SearchPager
+import me.weishu.kernelsu.ui.component.miuix.searchPageModifier
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
 import me.weishu.kernelsu.ui.navigation3.Navigator
 import me.weishu.kernelsu.ui.navigation3.Route
-import me.weishu.kernelsu.ui.theme.LocalEnableBlur
-import me.weishu.kernelsu.ui.util.BlurredBar
 import me.weishu.kernelsu.ui.util.newExportFile
-import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -79,9 +75,9 @@ import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -110,19 +106,15 @@ fun KconfigScreenMiuix(
     isRootTab: Boolean = false,
     bottomInnerPadding: Dp = 0.dp,
 ) {
-    val enableBlur = LocalEnableBlur.current
-    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
-    val dynamicTopPadding by remember {
-        derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
-    }
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
     val listState = rememberLazyListState()
-    val searchListState = rememberLazyListState()
     var searchStatus by remember { mutableStateOf(SearchStatus(context.getString(R.string.kconfig_search))) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(query) {
         searchStatus = searchStatus.copy(
@@ -140,108 +132,68 @@ fun KconfigScreenMiuix(
 
     val latestItems = rememberUpdatedState(items)
     ScrollToTopOnChange(listState, query) { latestItems.value }
-    ScrollToTopOnChange(searchListState, query) { latestItems.value }
 
-    MiuixScaffold(
-        topBar = {
-            BlurredBar(backdrop) {
-                searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                    KernelToolTopAppBarMiuix(
-                        currentTool = KernelTool.Kconfig,
-                        isRootTab = isRootTab,
-                        titleRes = R.string.kconfig_title,
-                        navigator = navigator,
-                        color = barColor,
-                        scrollBehavior = scrollBehavior,
-                        actions = {
-                            MiuixIconButton(enabled = items.isNotEmpty(), onClick = {
-                                shareKconfigItems(context, coroutineScope, items)
-                            }) {
-                                MiuixIcon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = stringResource(R.string.share)
-                                )
-                            }
-                        },
-                        bottomContent = {
-                            Box(
-                                modifier = Modifier
-                                    .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
-                                    .onGloballyPositioned { coordinates ->
-                                        with(density) {
-                                            val newOffsetY = coordinates.positionInWindow().y.toDp()
-                                            if (searchStatus.offsetY != newOffsetY) {
-                                                onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
-                                            }
-                                        }
-                                    }
-                                    .then(
-                                        if (searchStatus.isCollapsed()) {
-                                            Modifier.pointerInput(Unit) {
-                                                detectTapGestures {
-                                                    onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
-                                                }
-                                            }
-                                        } else Modifier,
-                                    ),
-                            ) {
-                                SearchBarFake(searchStatus.label, dynamicTopPadding)
-                            }
-                        }
-                    )
-                }
-            }
-        },
-        popupHost = {
-            searchStatus.SearchPager(
-                onSearchStatusChange = ::onSearchStatusChange,
-                expandBar = { status, onStatusChange, padding ->
-                    SearchBar(status, onStatusChange, padding) {
-                        MiuixIconButton(enabled = items.isNotEmpty(), onClick = { shareKconfigItems(context, coroutineScope, items) }) {
-                            MiuixIcon(imageVector = Icons.Outlined.Share, contentDescription = stringResource(R.string.share))
-                        }
-                    }
-                },
-                defaultResult = {
-                    KconfigListMiuix(
-                        items = items,
-                        query = searchStatus.searchText,
-                        onSearch = { onSearchStatusChange(searchStatus.copy(searchText = it)) },
-                        context = context,
-                        listState = searchListState,
-                        bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                        bottomInnerPadding = bottomInnerPadding,
-                    )
-                },
-                searchBarTopPadding = dynamicTopPadding,
-            ) {
-                KconfigListMiuix(
-                    items = items,
-                    query = searchStatus.searchText,
-                    onSearch = { onSearchStatusChange(searchStatus.copy(searchText = it)) },
-                    context = context,
-                    listState = searchListState,
-                    bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                    bottomInnerPadding = bottomInnerPadding,
-                )
-            }
-        },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        searchStatus.SearchBox {
-            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-                KconfigListMiuix(
-                    items = items,
-                    query = query,
-                    onSearch = onSearch,
-                    context = context,
-                    listState = listState,
+    Box(Modifier.fillMaxSize()) {
+        MiuixScaffold(
+            modifier = searchStatus.searchPageModifier(),
+            topBar = {
+                KernelToolTopAppBarMiuix(
+                    currentTool = KernelTool.Kconfig,
+                    isRootTab = isRootTab,
+                    titleRes = R.string.kconfig_title,
+                    navigator = navigator,
+                    color = colorScheme.surface,
                     scrollBehavior = scrollBehavior,
-                    innerPadding = innerPadding,
-                    bottomInnerPadding = bottomInnerPadding,
+                    actions = {
+                        MiuixIconButton(
+                            onClick = { onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDED)) },
+                        ) {
+                            MiuixIcon(
+                                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                contentDescription = searchStatus.label
+                            )
+                        }
+                        MiuixIconButton(enabled = items.isNotEmpty(), onClick = {
+                            shareKconfigItems(context, coroutineScope, items)
+                        }) {
+                            MiuixIcon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.share)
+                            )
+                        }
+                    },
                 )
-            }
+            },
+            popupHost = {},
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+        ) { innerPadding ->
+            KconfigListMiuix(
+                items = items,
+                query = query,
+                onSearch = onSearch,
+                context = context,
+                listState = listState,
+                scrollBehavior = scrollBehavior,
+                innerPadding = innerPadding,
+                bottomInnerPadding = bottomInnerPadding,
+            )
         }
+
+        val searchListContent: @Composable (LazyListState, PaddingValues) -> Unit = { searchListState, searchPadding ->
+            KconfigListMiuix(
+                items = items,
+                query = searchStatus.searchText,
+                onSearch = { onSearchStatusChange(searchStatus.copy(searchText = it)) },
+                context = context,
+                listState = searchListState,
+                innerPadding = searchPadding,
+            )
+        }
+        searchStatus.SearchPager(
+            onSearchStatusChange = ::onSearchStatusChange,
+            defaultResult = searchListContent,
+            result = searchListContent,
+        )
     }
 }
 
@@ -365,6 +317,12 @@ fun KconfigScreenMaterial(
     val listState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     var localSearchText by remember { mutableStateOf(query) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            val target = if (localSearchText.isNotEmpty()) searchListState else listState
+            target.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(query) {
         localSearchText = query
