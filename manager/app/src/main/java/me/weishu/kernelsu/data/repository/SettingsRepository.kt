@@ -22,7 +22,7 @@ interface SettingsRepository {
     var pagerInterceptionMode: Int
     var enableBlur: Boolean
     var enableFloatingBottomBar: Boolean
-    var enableNavigationBadge: Boolean
+    var enableModuleUpdateBadge: Boolean
     var navigationRailExpanded: Boolean
     var pageScale: Float
     var moduleDescriptionMaxLines: Int
