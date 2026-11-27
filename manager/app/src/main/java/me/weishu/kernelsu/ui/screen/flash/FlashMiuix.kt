@@ -68,6 +68,7 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import me.weishu.kernelsu.ui.component.modulepreflash.ModulePreflashDialog
 
 /**
  * @author weishu
@@ -122,6 +123,17 @@ fun FlashScreenMiuix(
                 )
             }
         }
+    }
+
+    if (state.showPreflashDialog) {
+        ModulePreflashDialog(
+            show = true,
+            results = state.preflashResults,
+            isInspecting = state.isPreflashInspecting,
+            hasError = state.preflashError,
+            onConfirm = actions.onConfirmPreflash,
+            onDismiss = actions.onDismissPreflash,
+        )
     }
 
     Scaffold(
