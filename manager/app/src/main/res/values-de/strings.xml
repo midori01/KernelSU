@@ -159,4 +159,6 @@
     <string name="settings_theme_pure_black_summary">Im Dunkelmodus einen rein schwarzen Hintergrund verwenden</string>
     <string name="settings_theme_group_interface">Benutzeroberfläche</string>
     <string name="settings_theme_group_navigation">Navigation</string>
+    <string name="settings_module_update_badge">Modul-Update-Badge</string>
+    <string name="settings_module_update_badge_summary">Badge in der Navigationsleiste anzeigen, wenn Modul-Updates verfügbar sind</string>
 </resources>
