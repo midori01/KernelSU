@@ -559,6 +559,7 @@ fun SegmentedCheckboxItem(
 }
 
 @Composable
+@Suppress("DEPRECATION")
 fun SegmentedTextField(
     modifier: Modifier = Modifier,
     label: String = "",
