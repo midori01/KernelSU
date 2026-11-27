@@ -62,20 +62,21 @@ fun ModulePager(
     val latestIsCurrentPage by rememberUpdatedState(isCurrentPage)
     val initialResumeHandled = rememberSaveable { mutableStateOf(false) }
 
-    var hasActivated by rememberSaveable { mutableStateOf(false) }
+    var hasRequestedPermission by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(isCurrentPage) {
         if (isCurrentPage) {
-            if (!hasActivated) {
-                hasActivated = true
-                viewModel.refreshEnvironmentState()
-                viewModel.initializePreferences()
-                val state = viewModel.uiState.value
-                if (!state.hasLoaded && !state.isRefreshing) {
-                    viewModel.fetchModuleList()
-                }
-                if (Build.VERSION.SDK_INT >= 33) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+            viewModel.refreshEnvironmentState()
+            viewModel.initializePreferences()
+            val state = viewModel.uiState.value
+            if ((!state.hasLoaded || viewModel.isNeedRefresh) && !viewModel.isFetching) {
+                viewModel.fetchModuleList(
+                    checkUpdate = !state.hasLoaded || viewModel.isNeedRefresh,
+                    resort = !state.hasLoaded,
+                )
+            }
+            if (Build.VERSION.SDK_INT >= 33 && !hasRequestedPermission) {
+                hasRequestedPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else if (!rawUiState.searchStatus.isCollapsed()) {
             viewModel.updateSearchStatus(rawUiState.searchStatus.copy(searchText = "", current = SearchStatus.Status.COLLAPSED))
@@ -85,7 +86,7 @@ fun ModulePager(
     LifecycleResumeEffect(Unit) {
         if (initialResumeHandled.value && latestIsCurrentPage) {
             val state = viewModel.uiState.value
-            if (!state.isRefreshing) {
+            if (!viewModel.isFetching) {
                 viewModel.fetchModuleList(
                     checkUpdate = !state.hasLoaded || viewModel.isNeedRefresh,
                     resort = !state.hasLoaded || viewModel.isNeedRefresh,
@@ -98,7 +99,7 @@ fun ModulePager(
 
     val actions = ModuleActions(
         onRefresh = {
-            viewModel.fetchModuleList(checkUpdate = true)
+            viewModel.fetchModuleList(checkUpdate = true, showIndicator = true)
         },
         onSearchStatusChange = {
             viewModel.updateSearchStatus(it)

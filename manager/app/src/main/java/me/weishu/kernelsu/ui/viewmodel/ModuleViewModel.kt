@@ -6,8 +6,10 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,6 +90,7 @@ class ModuleViewModel(
     private val searchQuery = MutableStateFlow("")
 
     private var fetchJob: Job? = null
+    val isFetching: Boolean get() = fetchJob?.isActive == true
 
     var isNeedRefresh = false
         private set
@@ -257,9 +261,9 @@ class ModuleViewModel(
         }
     }
 
-    fun fetchModuleList(checkUpdate: Boolean = false, resort: Boolean = true) {
+    fun fetchModuleList(checkUpdate: Boolean = false, resort: Boolean = true, showIndicator: Boolean = !_uiState.value.hasLoaded) {
         fetchJob?.cancel()
-        _uiState.update { it.copy(isRefreshing = true) }
+        if (showIndicator) _uiState.update { it.copy(isRefreshing = true) }
         fetchJob = viewModelScope.launch {
             try {
                 val start = SystemClock.elapsedRealtime()
@@ -270,7 +274,7 @@ class ModuleViewModel(
 
                 Log.i(TAG, "load cost: ${SystemClock.elapsedRealtime() - start}, modules: ${_uiState.value.modules}")
             } finally {
-                _uiState.update { it.copy(isRefreshing = false, hasLoaded = true) }
+                if (fetchJob === coroutineContext.job) _uiState.update { it.copy(isRefreshing = false, hasLoaded = true) }
             }
         }
     }
@@ -308,15 +312,20 @@ class ModuleViewModel(
             }
         }
 
-        val fetchedEntries = coroutineScope {
-            modulesToFetch.map { (id, module, signature) ->
-                async {
-                    val info = withTimeoutOrNull(5_000L.milliseconds) {
-                        withContext(Dispatchers.IO) { checkUpdate(module) }
-                    } ?: ModuleUpdateInfo.Empty
-                    id to ModuleUpdateCache(signature, info)
-                }
-            }.awaitAll()
+        val fetchedEntries = try {
+            coroutineScope {
+                modulesToFetch.map { (id, module, signature) ->
+                    async {
+                        val info = withTimeoutOrNull(5_000L.milliseconds) {
+                            withContext(Dispatchers.IO) { checkUpdate(module) }
+                        } ?: ModuleUpdateInfo.Empty
+                        id to ModuleUpdateCache(signature, info)
+                    }
+                }.awaitAll()
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { updateInfoMutex.withLock { modulesToFetch.forEach { updateInfoInFlight.remove(it.first) } } }
+            throw e
         }
 
         val changedEntries = mutableListOf<Pair<String, ModuleUpdateInfo>>()
@@ -335,7 +344,7 @@ class ModuleViewModel(
             return
         }
 
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Main + NonCancellable) {
             _uiState.update { state ->
                 val newMap = state.updateInfo.toMutableMap()
                 removedIds.forEach { newMap.remove(it) }
