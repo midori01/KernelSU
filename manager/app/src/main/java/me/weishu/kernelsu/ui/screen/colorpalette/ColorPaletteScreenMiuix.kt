@@ -289,6 +289,12 @@ fun ColorPaletteScreenMiuix(
                                 }
                             )
                         }
+                        SwitchPreference(
+                            title = stringResource(id = R.string.settings_modern_bento),
+                            summary = stringResource(id = R.string.settings_modern_bento_summary),
+                            checked = uiState.modernBento,
+                            onCheckedChange = actions.onSetModernBento
+                        )
                         var sliderValue by remember(uiState.pageScale) { mutableFloatStateOf(uiState.pageScale) }
                         ArrowPreference(
                             title = stringResource(id = R.string.settings_page_scale),
