@@ -248,6 +248,15 @@ private fun TopBar(
         backdrop = backdrop,
         progressiveBlur = true,
         title = appName,
+        navigationIcon = {
+            IconButton(onClick = { navigator.push(Route.Kallsyms) }) {
+                Icon(
+                    imageVector = Icons.Outlined.DataObject,
+                    contentDescription = "kallsyms",
+                    tint = colorScheme.onSurface,
+                )
+            }
+        },
         actions = {
             RebootListPopupMiuix()
         },
