@@ -60,23 +60,19 @@ import me.weishu.kernelsu.ui.component.SearchStatus
 import me.weishu.kernelsu.ui.component.bottombar.KernelTool
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolNavigationIconMaterial
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTitleDropdownMaterial
+import me.weishu.kernelsu.ui.component.bottombar.RegisterTabReselect
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTopAppBarMiuix
 import me.weishu.kernelsu.ui.component.material.ExpressiveScaffold
 import me.weishu.kernelsu.ui.component.material.SearchAppBar
 import me.weishu.kernelsu.ui.component.material.TopBarBackButton
-import me.weishu.kernelsu.ui.component.miuix.SearchBar
-import me.weishu.kernelsu.ui.component.miuix.SearchBarFake
-import me.weishu.kernelsu.ui.component.miuix.SearchBox
 import me.weishu.kernelsu.ui.component.miuix.SearchPager
+import me.weishu.kernelsu.ui.component.miuix.searchPageModifier
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
 import me.weishu.kernelsu.ui.navigation3.Navigator
-import me.weishu.kernelsu.ui.theme.LocalEnableBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import me.weishu.kernelsu.ui.util.BlurredBar
 import me.weishu.kernelsu.ui.util.exportDmesgToFile
-import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import me.weishu.kernelsu.ui.viewmodel.DmesgOrder
 import me.weishu.kernelsu.ui.viewmodel.DmesgUiState
 import me.weishu.kernelsu.ui.viewmodel.DmesgViewModel
@@ -92,11 +88,11 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Sort
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Sort1
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -143,19 +139,15 @@ fun DmesgScreenMiuix(
     navigator: Navigator,
     isRootTab: Boolean = false,
 ) {
-    val enableBlur = LocalEnableBlur.current
-    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
-    val dynamicTopPadding by remember {
-        derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
-    }
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
     val listState = rememberLazyListState()
-    val searchListState = rememberLazyListState()
     var searchStatus by remember { mutableStateOf(SearchStatus(context.getString(R.string.dmesg_search))) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(uiState.searchQuery) {
         searchStatus = searchStatus.copy(
@@ -173,158 +165,119 @@ fun DmesgScreenMiuix(
 
     val latestLines = rememberUpdatedState(uiState.filteredLines)
     ScrollToTopOnChange(listState, uiState.order, uiState.searchQuery) { latestLines.value }
-    ScrollToTopOnChange(searchListState, uiState.order, uiState.searchQuery) { latestLines.value }
 
-    MiuixScaffold(
-        topBar = {
-            BlurredBar(backdrop) {
-                searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                    KernelToolTopAppBarMiuix(
-                        currentTool = KernelTool.Dmesg,
-                        isRootTab = isRootTab,
-                        titleRes = R.string.dmesg_title,
-                        navigator = navigator,
-                        color = barColor,
-                        scrollBehavior = scrollBehavior,
-                        actions = {
-                            Box {
-                                val showSortPopup = remember { mutableStateOf(false) }
-                                OverlayListPopup(
-                                    show = showSortPopup.value,
-                                    popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
-                                    alignment = PopupPositionProvider.Align.TopEnd,
-                                    onDismissRequest = { showSortPopup.value = false },
-                                    content = {
-                                        ListPopupColumn {
-                                            val sortOptions = listOf(
-                                                DmesgOrder.ASCENDING to R.string.dmesg_sort_asc,
-                                                DmesgOrder.DESCENDING to R.string.dmesg_sort_desc,
-                                            )
-                                            sortOptions.forEachIndexed { index, (order, resId) ->
-                                                DropdownImpl(
-                                                    text = stringResource(resId),
-                                                    optionSize = sortOptions.size,
-                                                    isSelected = uiState.order == order,
-                                                    onSelectedIndexChange = {
-                                                        onSetOrder(order)
-                                                        showSortPopup.value = false
-                                                    },
-                                                    index = index,
-                                                )
-                                            }
-                                        }
-                                    }
-                                )
-                                MiuixIconButton(
-                                    onClick = { showSortPopup.value = true },
-                                    holdDownState = showSortPopup.value
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = MiuixIcons.Sort,
-                                        contentDescription = stringResource(R.string.menu_sort)
-                                    )
-                                }
-                            }
-                            MiuixIconButton(onClick = onRefresh) {
-                                MiuixIcon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = stringResource(R.string.dmesg_refresh)
-                                )
-                            }
-                            MiuixIconButton(onClick = onToggleLive) {
-                                MiuixIcon(
-                                    imageVector = if (uiState.isLiveMode) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                    contentDescription = stringResource(if (uiState.isLiveMode) R.string.dmesg_pause else R.string.dmesg_play)
-                                )
-                            }
-                            MiuixIconButton(enabled = uiState.shareReady, onClick = {
-                                shareDmesgLines(context, coroutineScope, uiState.filteredLines)
-                            }) {
-                                MiuixIcon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = stringResource(R.string.share)
-                                )
-                            }
-                        },
-                        bottomContent = {
-                            Box(
-                                modifier = Modifier
-                                    .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
-                                    .onGloballyPositioned { coordinates ->
-                                        with(density) {
-                                            val newOffsetY = coordinates.positionInWindow().y.toDp()
-                                            if (searchStatus.offsetY != newOffsetY) {
-                                                onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
-                                            }
-                                        }
-                                    }
-                                    .then(
-                                        if (searchStatus.isCollapsed()) {
-                                            Modifier.pointerInput(Unit) {
-                                                detectTapGestures {
-                                                    onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
-                                                }
-                                            }
-                                        } else Modifier,
-                                    ),
-                            ) {
-                                SearchBarFake(searchStatus.label, dynamicTopPadding)
-                            }
-                        }
-                    )
-                }
-            }
-        },
-        popupHost = {
-            searchStatus.SearchPager(
-                onSearchStatusChange = ::onSearchStatusChange,
-                expandBar = { status, onStatusChange, padding ->
-                    SearchBar(status, onStatusChange, padding) {
-                        MiuixIconButton(enabled = uiState.shareReady, onClick = { shareDmesgLines(context, coroutineScope, uiState.filteredLines) }) {
-                            MiuixIcon(imageVector = Icons.Outlined.Share, contentDescription = stringResource(R.string.share))
-                        }
-                    }
-                },
-                defaultResult = {
-                    DmesgLinesListMiuix(
-                        lines = uiState.filteredLines,
-                        isLoading = uiState.isLoading,
-                        errorMessage = uiState.errorMessage,
-                        hasLines = uiState.lines.isNotEmpty(),
-                        context = context,
-                        listState = searchListState,
-                        bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                    )
-                },
-                searchBarTopPadding = dynamicTopPadding,
-            ) {
-                DmesgLinesListMiuix(
-                    lines = uiState.filteredLines,
-                    isLoading = uiState.isLoading,
-                    errorMessage = uiState.errorMessage,
-                    hasLines = uiState.lines.isNotEmpty(),
-                    context = context,
-                    listState = searchListState,
-                    bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                )
-            }
-        },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        searchStatus.SearchBox {
-            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-                DmesgLinesListMiuix(
-                    lines = uiState.filteredLines,
-                    isLoading = uiState.isLoading,
-                    errorMessage = uiState.errorMessage,
-                    hasLines = uiState.lines.isNotEmpty(),
-                    context = context,
-                    listState = listState,
+    Box(Modifier.fillMaxSize()) {
+        MiuixScaffold(
+            modifier = searchStatus.searchPageModifier(),
+            topBar = {
+                KernelToolTopAppBarMiuix(
+                    currentTool = KernelTool.Dmesg,
+                    isRootTab = isRootTab,
+                    titleRes = R.string.dmesg_title,
+                    navigator = navigator,
+                    color = colorScheme.surface,
                     scrollBehavior = scrollBehavior,
-                    innerPadding = innerPadding,
+                    actions = {
+                        MiuixIconButton(
+                            onClick = { onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDED)) },
+                        ) {
+                            MiuixIcon(
+                                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                contentDescription = searchStatus.label
+                            )
+                        }
+                        Box {
+                            val showSortPopup = remember { mutableStateOf(false) }
+                            OverlayListPopup(
+                                show = showSortPopup.value,
+                                popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
+                                alignment = PopupPositionProvider.Align.TopEnd,
+                                onDismissRequest = { showSortPopup.value = false },
+                                content = {
+                                    ListPopupColumn {
+                                        val sortOptions = listOf(
+                                            DmesgOrder.ASCENDING to R.string.dmesg_sort_asc,
+                                            DmesgOrder.DESCENDING to R.string.dmesg_sort_desc,
+                                        )
+                                        sortOptions.forEachIndexed { index, (order, resId) ->
+                                            DropdownImpl(
+                                                text = stringResource(resId),
+                                                optionSize = sortOptions.size,
+                                                isSelected = uiState.order == order,
+                                                onSelectedIndexChange = {
+                                                    onSetOrder(order)
+                                                    showSortPopup.value = false
+                                                },
+                                                index = index,
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                            MiuixIconButton(
+                                onClick = { showSortPopup.value = true },
+                                holdDownState = showSortPopup.value
+                            ) {
+                                MiuixIcon(
+                                    imageVector = MiuixIcons.Symbol.Sort1.toImageVector(),
+                                    contentDescription = stringResource(R.string.menu_sort)
+                                )
+                            }
+                        }
+                        MiuixIconButton(onClick = onRefresh) {
+                            MiuixIcon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.dmesg_refresh)
+                            )
+                        }
+                        MiuixIconButton(onClick = onToggleLive) {
+                            MiuixIcon(
+                                imageVector = if (uiState.isLiveMode) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                contentDescription = stringResource(if (uiState.isLiveMode) R.string.dmesg_pause else R.string.dmesg_play)
+                            )
+                        }
+                        MiuixIconButton(enabled = uiState.shareReady, onClick = {
+                            shareDmesgLines(context, coroutineScope, uiState.filteredLines)
+                        }) {
+                            MiuixIcon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.share)
+                            )
+                        }
+                    },
                 )
-            }
+            },
+            popupHost = {},
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+        ) { innerPadding ->
+            DmesgLinesListMiuix(
+                lines = uiState.filteredLines,
+                isLoading = uiState.isLoading,
+                errorMessage = uiState.errorMessage,
+                hasLines = uiState.lines.isNotEmpty(),
+                context = context,
+                listState = listState,
+                scrollBehavior = scrollBehavior,
+                innerPadding = innerPadding,
+            )
         }
+
+        val searchListContent: @Composable (LazyListState, PaddingValues) -> Unit = { searchListState, searchPadding ->
+            DmesgLinesListMiuix(
+                lines = uiState.filteredLines,
+                isLoading = uiState.isLoading,
+                errorMessage = uiState.errorMessage,
+                hasLines = uiState.lines.isNotEmpty(),
+                context = context,
+                listState = searchListState,
+                innerPadding = searchPadding,
+            )
+        }
+        searchStatus.SearchPager(
+            onSearchStatusChange = ::onSearchStatusChange,
+            defaultResult = searchListContent,
+            result = searchListContent,
+        )
     }
 }
 
@@ -470,6 +423,12 @@ fun DmesgScreenMaterial(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val snackbarHostState = remember { SnackbarHostState() }
     var localSearchText by remember { mutableStateOf(uiState.searchQuery) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            val target = if (localSearchText.isNotEmpty()) searchListState else listState
+            target.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(uiState.searchQuery) {
         localSearchText = uiState.searchQuery
