@@ -507,6 +507,7 @@ fun SegmentedRadioItem(
     colors: ListItemColors = defaultSegmentedColors(),
     selected: Boolean,
     enabled: Boolean = true,
+    summaryContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -537,7 +538,7 @@ fun SegmentedRadioItem(
                 enabled = enabled
             )
         },
-        supportingContent = summary?.let { { Text(it) } }
+        supportingContent = summaryContent ?: summary?.let { { Text(it) } }
     )
 }
 
