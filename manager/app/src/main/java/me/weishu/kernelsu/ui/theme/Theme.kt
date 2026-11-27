@@ -179,6 +179,6 @@ val LocalEnableBlur = staticCompositionLocalOf { false }
 val LocalEnableFloatingBottomBar = staticCompositionLocalOf { true }
 
 
-val LocalEnableNavigationBadge = staticCompositionLocalOf { true }
+val LocalEnableModuleUpdateBadge = staticCompositionLocalOf { true }
 
 val LocalModuleDescriptionMaxLines = staticCompositionLocalOf { 4 }
