@@ -222,7 +222,7 @@ open class MainActivity : ComponentActivity() {
                 LocalNavigator provides navigator,
                 LocalDensity provides density,
                 LocalColorMode provides appSettings.colorMode.value,
-                LocalEnableBlur provides uiState.enableBlur,
+                LocalEnableBlur provides (uiMode == UiMode.Miuix && uiState.enableBlur),
                 LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
                 LocalEnableModuleUpdateBadge provides uiState.enableModuleUpdateBadge,
                 LocalModuleDescriptionMaxLines provides uiState.moduleDescriptionMaxLines,
