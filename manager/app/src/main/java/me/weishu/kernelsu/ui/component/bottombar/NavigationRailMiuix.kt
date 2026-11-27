@@ -15,8 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -24,6 +30,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import me.weishu.kernelsu.R
 import me.weishu.kernelsu.data.repository.SettingsRepositoryImpl
+import me.weishu.kernelsu.ui.LocalKernelTool
 import me.weishu.kernelsu.ui.LocalMainPagerState
 import me.weishu.kernelsu.ui.component.miuix.GlassSearchHost
 import me.weishu.kernelsu.ui.component.miuix.LocalSearchTopPadding
@@ -102,6 +109,8 @@ internal fun NavigationRailMiuix(
     content: @Composable () -> Unit,
 ) {
     val mainState = LocalMainPagerState.current
+    val currentKernelTool = LocalKernelTool.current
+    var showToolSelectDialog by remember { mutableStateOf(false) }
     val titleAlpha: () -> Float = remember(state) { { state.progress } }
     val centerObstructionStart: () -> Dp = remember(state) {
         { if (!state.expanded && state.collapsedWidth > 0.dp) state.collapsedStart else Dp.Unspecified }
@@ -126,11 +135,19 @@ internal fun NavigationRailMiuix(
         }
         GlassNavigationRail(
             items = BottomBarDestination.entries.mapIndexed { index, destination ->
-                GlassNavigationItem(
-                    icon = destination.icon,
-                    label = stringResource(destination.label),
-                    badge = rememberNavigationBadge(index, navigationBadge),
-                )
+                if (index == 2) {
+                    GlassNavigationItem(
+                        icon = currentKernelTool.roundedIcon,
+                        label = stringResource(currentKernelTool.label),
+                        badge = rememberNavigationBadge(index, navigationBadge),
+                    )
+                } else {
+                    GlassNavigationItem(
+                        icon = destination.icon,
+                        label = stringResource(destination.label),
+                        badge = rememberNavigationBadge(index, navigationBadge),
+                    )
+                }
             },
             selectedIndex = mainState.selectedPage,
             onSelect = { mainState.animateToPage(it) },
@@ -142,4 +159,15 @@ internal fun NavigationRailMiuix(
             collapseContentDescription = stringResource(R.string.nav_rail_collapse),
         )
     }
+
+    KernelToolSelectDialog(
+        show = showToolSelectDialog,
+        currentTool = currentKernelTool,
+        onSelected = { tool ->
+            SettingsRepositoryImpl().bottomBarKernelTool = tool.id
+        },
+        onDismissRequest = {
+            showToolSelectDialog = false
+        }
+    )
 }
