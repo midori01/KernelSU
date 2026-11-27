@@ -31,7 +31,7 @@ data class ColorPaletteScreenActions(
     val onSetScrollAnimation: (Boolean) -> Unit,
     val onSetEnableBlur: (Boolean) -> Unit,
     val onSetEnableFloatingBottomBar: (Boolean) -> Unit,
-    val onSetEnableNavigationBadge: (Boolean) -> Unit,
+    val onSetEnableModuleUpdateBadge: (Boolean) -> Unit,
     val onSetEnablePredictiveBack: (Boolean) -> Unit,
     val onSetEnableSwipeDismiss: (Boolean) -> Unit,
     val onSetPagerInterceptionMode: (Int) -> Unit,
