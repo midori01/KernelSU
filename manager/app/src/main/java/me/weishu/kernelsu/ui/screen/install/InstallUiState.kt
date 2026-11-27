@@ -21,6 +21,11 @@ internal data class InstallUiState(
     val enableAdb: Boolean,
     val forceBackup: Boolean,
     val canForceBackup: Boolean,
+    val isAbDevice: Boolean = false,
+    val canSelectSlot: Boolean = false,
+    val slotItems: List<String> = emptyList(),
+    val slotSelectionIndex: Int = 0,
+    val isNextEnabled: Boolean = false,
 )
 
 @Immutable
@@ -30,6 +35,7 @@ internal data class InstallScreenActions(
     val onDownloadFile: () -> Unit,
     val onSelectBootImage: () -> Unit,
     val onSelectAnyKernel: () -> Unit,
+    val onSelectSlot: (Int) -> Unit,
     val onUploadLkm: () -> Unit,
     val onClearLkm: () -> Unit,
     val onSelectPartition: (Int) -> Unit,
