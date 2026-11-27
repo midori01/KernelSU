@@ -123,6 +123,12 @@ fun SettingPagerMiuix(
                                 checked = uiState.modulePreflashInspection,
                                 onCheckedChange = actions.onSetModulePreflashInspection
                             )
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_module_auto_hot_install),
+                                summary = stringResource(R.string.settings_module_auto_hot_install_summary),
+                                checked = uiState.moduleAutoHotInstall,
+                                onCheckedChange = actions.onSetModuleAutoHotInstall
+                            )
                         }
                     }
 
