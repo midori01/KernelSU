@@ -25,6 +25,13 @@
 
 static char block_modules[256];
 
+// The standalone fgetpriority module hides every app and defeats the toolkit exceptions
+#if defined(CONFIG_ARM64) && defined(CONFIG_KPROBES) && defined(CONFIG_SECCOMP)
+#define KSU_DEFAULT_BLOCK "fgetpriority"
+#else
+#define KSU_DEFAULT_BLOCK ""
+#endif
+
 // The param may be parsed before the slab allocator is up (built-in), so copy
 // into a static buffer instead of allocating. Truncate rather than fail: a
 // param error would abort the whole KernelSU load.
@@ -54,7 +61,7 @@ void __init ksu_module_blacklist_init(void)
     char *merged;
     size_t existing_len;
 
-    if (!block_modules[0])
+    if (!block_modules[0] && sizeof(KSU_DEFAULT_BLOCK) == 1)
         return;
 
     native_blacklist = (char **)find_kernel_symbol_exact("module_blacklist");
@@ -67,7 +74,8 @@ void __init ksu_module_blacklist_init(void)
     existing_len = existing ? strlen(existing) : 0;
 
     // Merge with any existing blacklist (e.g. one set on the kernel cmdline).
-    merged = kasprintf(GFP_KERNEL, "%s%s%s", existing_len ? existing : "", existing_len ? "," : "", block_modules);
+    merged = kasprintf(GFP_KERNEL, "%s%s%s%s%s", existing_len ? existing : "", existing_len ? "," : "", block_modules,
+                       block_modules[0] && sizeof(KSU_DEFAULT_BLOCK) > 1 ? "," : "", KSU_DEFAULT_BLOCK);
     if (!merged) {
         pr_err("module_blacklist: cannot allocate blacklist\n");
         return;
