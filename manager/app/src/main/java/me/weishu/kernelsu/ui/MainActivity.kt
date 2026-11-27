@@ -105,6 +105,7 @@ import me.weishu.kernelsu.ui.screen.modulerepo.ModuleRepoScreen
 import me.weishu.kernelsu.ui.screen.scriptrun.ScriptRunScreen
 import me.weishu.kernelsu.ui.screen.settings.SettingPager
 import me.weishu.kernelsu.ui.screen.sulog.SulogScreen
+import me.weishu.kernelsu.ui.screen.kallsyms.KallsymsScreen
 import me.weishu.kernelsu.ui.screen.superuser.SuperUserPager
 import me.weishu.kernelsu.ui.screen.template.AppProfileTemplateScreen
 import me.weishu.kernelsu.ui.screen.templateeditor.TemplateEditorScreen
@@ -264,6 +265,9 @@ open class MainActivity : ComponentActivity() {
                             }) {
                             entry<Route.Main>(swipeDismiss = swipeDismiss) { mainScreenEntry(it) }
                             entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
+                            entry<Route.Kallsyms>(swipeDismiss = swipeDismiss) { key ->
+                                GlassSearchRoute(active = navigator.current() == key) { KallsymsScreen() }
+                            }
                             entry<Route.Sulog>(swipeDismiss = swipeDismiss) { key ->
                                 GlassSearchRoute(active = navigator.current() == key) { SulogScreen() }
                             }
