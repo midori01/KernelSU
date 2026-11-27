@@ -12,17 +12,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.weishu.kernelsu.Natives
 import me.weishu.kernelsu.R
+import me.weishu.kernelsu.data.repository.SettingsRepositoryImpl
+import me.weishu.kernelsu.ui.LocalKernelTool
 import me.weishu.kernelsu.ui.LocalMainPagerState
 import me.weishu.kernelsu.ui.component.FloatingBottomBar
 import me.weishu.kernelsu.ui.component.FloatingBottomBarItem
@@ -58,12 +64,22 @@ fun BottomBarMiuix(
 
     val mainState = LocalMainPagerState.current
     val enableFloatingBottomBar = LocalEnableFloatingBottomBar.current
+    val currentKernelTool = LocalKernelTool.current
+    val haptic = LocalHapticFeedback.current
+    var showToolSelectDialog by remember { mutableStateOf(false) }
 
-    val items = BottomBarDestination.entries.map { destination ->
-        NavigationItem(
-            label = stringResource(destination.label),
-            icon = destination.icon,
-        )
+    val items = BottomBarDestination.entries.mapIndexed { index, destination ->
+        if (index == 2) {
+            NavigationItem(
+                label = stringResource(currentKernelTool.label),
+                icon = currentKernelTool.roundedIcon,
+            )
+        } else {
+            NavigationItem(
+                label = stringResource(destination.label),
+                icon = destination.icon,
+            )
+        }
     }
     val guardedModifier = modifier.pointerInput(Unit) {
         detectTapGestures { }
@@ -93,6 +109,14 @@ fun BottomBarMiuix(
             backdrop = backdrop,
             tabsCount = items.size,
             isBlurEnabled = isRuntimeShaderSupported(),
+            onTabLongPress = { index ->
+                val isKernelTool = index == 2
+                if (isKernelTool) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showToolSelectDialog = true
+                }
+                isKernelTool
+            },
         ) { activateTab ->
             items.forEachIndexed { index, item ->
                 FloatingBottomBarItem(
@@ -100,7 +124,7 @@ fun BottomBarMiuix(
                     onClick = {
                         activateTab(index)
                     },
-                    modifier = Modifier.defaultMinSize(minWidth = 76.dp)
+                    modifier = Modifier.defaultMinSize(minWidth = 68.dp)
                 ) {
                     // Icon and label take LocalContentColor so the FloatingBottomBar backdrop copy
                     // can recolor them to the accent tone inside the indicator pill.
@@ -122,12 +146,23 @@ fun BottomBarMiuix(
                         lineHeight = 14.sp,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Visible
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
     }
+
+    KernelToolSelectDialog(
+        show = showToolSelectDialog,
+        currentTool = currentKernelTool,
+        onSelected = { tool ->
+            SettingsRepositoryImpl().bottomBarKernelTool = tool.id
+        },
+        onDismissRequest = {
+            showToolSelectDialog = false
+        }
+    )
 }
 
 enum class BottomBarDestination(
