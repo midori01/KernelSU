@@ -28,6 +28,7 @@ private val ScaleInputTransformation = InputTransformation {
 }
 
 @Composable
+@Suppress("DEPRECATION")
 fun ScaleDialog(
     show: Boolean,
     onDismissRequest: () -> Unit,
