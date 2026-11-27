@@ -99,6 +99,8 @@ import kotlin.math.sin
 
 val LocalFloatingBottomBarTabScale = staticCompositionLocalOf { { 1f } }
 
+val LocalFloatingBottomBarIsCopy = staticCompositionLocalOf { false }
+
 private val iosIndicatorSpecular: Highlight = Highlight(
     width = 1.dp,
     alpha = 1f,
@@ -430,6 +432,7 @@ fun FloatingBottomBar(
                     lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
                 },
                 LocalContentColor provides accentColor,
+                LocalFloatingBottomBarIsCopy provides true,
             ) {
                 Row(
                     Modifier
@@ -522,7 +525,10 @@ fun FloatingBottomBar(
                         .width(tabWidthDp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    CompositionLocalProvider(LocalContentColor provides accentColor) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides accentColor,
+                        LocalFloatingBottomBarIsCopy provides true,
+                    ) {
                         Row(
                             Modifier
                                 .clearAndSetSemantics {}
