@@ -140,14 +140,25 @@ import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 
 open class MainActivity : ComponentActivity() {
 
+    companion object {
+        var splashStartedAt = 0L
+    }
+
     private val intentChannel = Channel<Intent>(capacity = Channel.BUFFERED)
     private var contentReady = false
-    private var splashStartedAt = 0L
     private val splashAnimationDurationMs = 500L
 
 
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
     override fun onCreate(savedInstanceState: Bundle?) {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        val appIconMode = prefs.getInt("app_icon_mode", 0)
+        val startingTheme = when (appIconMode) {
+            1 -> R.style.Theme_KernelSU_Starting_Kowsu
+            2 -> R.style.Theme_KernelSU_Starting
+            else -> R.style.Theme_KernelSU_Starting_Midorisu
+        }
+        setTheme(startingTheme)
         val splashScreen = installSplashScreen()
         splashStartedAt = SystemClock.uptimeMillis()
         super.onCreate(savedInstanceState)
@@ -534,7 +545,7 @@ fun MainScreen(
                         },
                         label = "MainScreenTransition"
                     ) { page ->
-                        MainPage(page, navController, bottomInnerPadding, moduleViewModel)
+                        MainPage(page, navController, bottomInnerPadding, moduleViewModel, isCurrentPage = page == mainPagerState.selectedPage)
                     }
                 }
             }
