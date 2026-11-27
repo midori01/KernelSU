@@ -65,23 +65,20 @@ import me.weishu.kernelsu.ui.component.SearchStatus
 import me.weishu.kernelsu.ui.component.bottombar.KernelTool
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolNavigationIconMaterial
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTitleDropdownMaterial
+import me.weishu.kernelsu.ui.component.bottombar.RegisterTabReselect
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTopAppBarMiuix
 import me.weishu.kernelsu.ui.component.dialog.rememberConfirmDialog
 import me.weishu.kernelsu.ui.component.material.ExpressiveScaffold
 import me.weishu.kernelsu.ui.component.material.SearchAppBar
 import me.weishu.kernelsu.ui.component.material.TopBarBackButton
-import me.weishu.kernelsu.ui.component.miuix.SearchBarFake
-import me.weishu.kernelsu.ui.component.miuix.SearchBox
 import me.weishu.kernelsu.ui.component.miuix.SearchPager
+import me.weishu.kernelsu.ui.component.miuix.searchPageModifier
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
 import me.weishu.kernelsu.ui.navigation3.Navigator
-import me.weishu.kernelsu.ui.theme.LocalEnableBlur
-import me.weishu.kernelsu.ui.util.BlurredBar
 import me.weishu.kernelsu.ui.util.CrashLogHelper
 import me.weishu.kernelsu.ui.util.CrashLogSource
 import me.weishu.kernelsu.ui.util.CrashLogSourceType
 import me.weishu.kernelsu.ui.util.PanicAnalysis
-import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import me.weishu.kernelsu.ui.viewmodel.CrashLogUiState
 import me.weishu.kernelsu.ui.viewmodel.CrashLogViewModel
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
@@ -97,10 +94,10 @@ import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -148,19 +145,15 @@ fun CrashLogScreenMiuix(
     navigator: Navigator,
     isRootTab: Boolean = false,
 ) {
-    val enableBlur = LocalEnableBlur.current
-    val density = LocalDensity.current
     val scrollBehavior = MiuixScrollBehavior()
-    val dynamicTopPadding by remember {
-        derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
-    }
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
     val listState = rememberLazyListState()
-    val searchListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var searchStatus by remember { mutableStateOf(SearchStatus(context.getString(R.string.crash_search))) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val confirmDialog = rememberConfirmDialog(onConfirm = {
@@ -186,248 +179,218 @@ fun CrashLogScreenMiuix(
 
     val latestLines = rememberUpdatedState(uiState.filteredLines)
     ScrollToTopOnChange(listState, uiState.selectedSource?.id, uiState.searchQuery) { latestLines.value }
-    ScrollToTopOnChange(searchListState, uiState.selectedSource?.id, uiState.searchQuery) { latestLines.value }
 
-    MiuixScaffold(
-        topBar = {
-            BlurredBar(backdrop) {
-                searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                    KernelToolTopAppBarMiuix(
-                        currentTool = KernelTool.CrashLog,
-                        isRootTab = isRootTab,
-                        titleRes = R.string.crash_analyzer_title,
-                        navigator = navigator,
-                        color = barColor,
-                        scrollBehavior = scrollBehavior,
-                        actions = {
-                            if (uiState.availableSources.isNotEmpty()) {
-                                Box {
-                                    val showSourcePopup = remember { mutableStateOf(false) }
-                                    OverlayListPopup(
-                                        show = showSourcePopup.value,
-                                        popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
-                                        alignment = PopupPositionProvider.Align.TopEnd,
-                                        onDismissRequest = { showSourcePopup.value = false },
-                                        content = {
-                                            ListPopupColumn {
-                                                uiState.availableSources.forEachIndexed { index, source ->
-                                                    DropdownImpl(
-                                                        text = source.name,
-                                                        optionSize = uiState.availableSources.size,
-                                                        isSelected = uiState.selectedSource?.id == source.id,
-                                                        onSelectedIndexChange = {
-                                                            onSelectSource(source)
-                                                            showSourcePopup.value = false
-                                                        },
-                                                        index = index,
-                                                    )
-                                                }
+    Box(Modifier.fillMaxSize()) {
+        MiuixScaffold(
+            modifier = searchStatus.searchPageModifier(),
+            topBar = {
+                KernelToolTopAppBarMiuix(
+                    currentTool = KernelTool.CrashLog,
+                    isRootTab = isRootTab,
+                    titleRes = R.string.crash_analyzer_title,
+                    navigator = navigator,
+                    color = colorScheme.surface,
+                    scrollBehavior = scrollBehavior,
+                    actions = {
+                        MiuixIconButton(
+                            onClick = { onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDED)) },
+                        ) {
+                            MiuixIcon(
+                                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                contentDescription = searchStatus.label
+                            )
+                        }
+                        if (uiState.availableSources.isNotEmpty()) {
+                            Box {
+                                val showSourcePopup = remember { mutableStateOf(false) }
+                                OverlayListPopup(
+                                    show = showSourcePopup.value,
+                                    popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
+                                    alignment = PopupPositionProvider.Align.TopEnd,
+                                    onDismissRequest = { showSourcePopup.value = false },
+                                    content = {
+                                        ListPopupColumn {
+                                            uiState.availableSources.forEachIndexed { index, source ->
+                                                DropdownImpl(
+                                                    text = source.name,
+                                                    optionSize = uiState.availableSources.size,
+                                                    isSelected = uiState.selectedSource?.id == source.id,
+                                                    onSelectedIndexChange = {
+                                                        onSelectSource(source)
+                                                        showSourcePopup.value = false
+                                                    },
+                                                    index = index,
+                                                )
                                             }
                                         }
-                                    )
-                                    MiuixIconButton(
-                                        onClick = { showSourcePopup.value = true },
-                                        holdDownState = showSourcePopup.value
-                                    ) {
-                                        MiuixIcon(
-                                            imageVector = Icons.Outlined.Folder,
-                                            contentDescription = stringResource(R.string.crash_select_source)
-                                        )
                                     }
+                                )
+                                MiuixIconButton(
+                                    onClick = { showSourcePopup.value = true },
+                                    holdDownState = showSourcePopup.value
+                                ) {
+                                    MiuixIcon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = stringResource(R.string.crash_select_source)
+                                    )
                                 }
+                            }
 
-                                val currentSource = uiState.selectedSource
-                                val deletableSources = uiState.availableSources.filter { it.isDeletable }
-                                if (currentSource?.isDeletable == true || deletableSources.isNotEmpty()) {
-                                    if (deletableSources.size > 1) {
-                                        Box {
-                                            val showDeletePopup = remember { mutableStateOf(false) }
-                                            val showDeleteCurrent = currentSource?.isDeletable == true
-                                            val deleteOptions = if (showDeleteCurrent) {
-                                                listOf(
-                                                    stringResource(R.string.crash_delete_current),
-                                                    stringResource(R.string.crash_clear_all)
-                                                )
-                                            } else {
-                                                listOf(stringResource(R.string.crash_clear_all))
-                                            }
-                                            OverlayListPopup(
-                                                show = showDeletePopup.value,
-                                                popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
-                                                alignment = PopupPositionProvider.Align.TopEnd,
-                                                onDismissRequest = { showDeletePopup.value = false },
-                                                content = {
-                                                    ListPopupColumn {
-                                                        deleteOptions.forEachIndexed { index, title ->
-                                                            DropdownImpl(
-                                                                text = title,
-                                                                optionSize = deleteOptions.size,
-                                                                isSelected = false,
-                                                                onSelectedIndexChange = {
-                                                                    showDeletePopup.value = false
-                                                                    val isDeleteCurrent = index == 0 && showDeleteCurrent
-                                                                    if (isDeleteCurrent) {
-                                                                        pendingDeleteAction = {
-                                                                            onDeleteSource(currentSource) {
-                                                                                Toast.makeText(context, R.string.crash_delete_success, Toast.LENGTH_SHORT).show()
-                                                                            }
+                            val currentSource = uiState.selectedSource
+                            val deletableSources = uiState.availableSources.filter { it.isDeletable }
+                            if (currentSource?.isDeletable == true || deletableSources.isNotEmpty()) {
+                                if (deletableSources.size > 1) {
+                                    Box {
+                                        val showDeletePopup = remember { mutableStateOf(false) }
+                                        val showDeleteCurrent = currentSource?.isDeletable == true
+                                        val deleteOptions = if (showDeleteCurrent) {
+                                            listOf(
+                                                stringResource(R.string.crash_delete_current),
+                                                stringResource(R.string.crash_clear_all)
+                                            )
+                                        } else {
+                                            listOf(stringResource(R.string.crash_clear_all))
+                                        }
+                                        OverlayListPopup(
+                                            show = showDeletePopup.value,
+                                            popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
+                                            alignment = PopupPositionProvider.Align.TopEnd,
+                                            onDismissRequest = { showDeletePopup.value = false },
+                                            content = {
+                                                ListPopupColumn {
+                                                    deleteOptions.forEachIndexed { index, title ->
+                                                        DropdownImpl(
+                                                            text = title,
+                                                            optionSize = deleteOptions.size,
+                                                            isSelected = false,
+                                                            onSelectedIndexChange = {
+                                                                showDeletePopup.value = false
+                                                                val isDeleteCurrent = index == 0 && showDeleteCurrent
+                                                                if (isDeleteCurrent) {
+                                                                    pendingDeleteAction = {
+                                                                        onDeleteSource(currentSource) {
+                                                                            Toast.makeText(context, R.string.crash_delete_success, Toast.LENGTH_SHORT).show()
                                                                         }
-                                                                        confirmDialog.showConfirm(
-                                                                            title = context.getString(R.string.crash_delete_current),
-                                                                            content = context.getString(R.string.crash_delete_confirm, currentSource.name),
-                                                                            confirm = context.getString(android.R.string.ok),
-                                                                            dismiss = context.getString(android.R.string.cancel)
-                                                                        )
-                                                                    } else {
-                                                                        pendingDeleteAction = {
-                                                                            onClearAll { failedCount ->
-                                                                                val message = when {
-                                                                                    failedCount == 0 -> context.getString(R.string.crash_clear_all_success)
-                                                                                    failedCount > 0 -> context.getString(R.string.crash_clear_all_partial_failed, failedCount)
-                                                                                    else -> context.getString(R.string.crash_clear_all_failed)
-                                                                                }
-                                                                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                                                            }
-                                                                        }
-                                                                        confirmDialog.showConfirm(
-                                                                            title = context.getString(R.string.crash_clear_all),
-                                                                            content = context.getString(R.string.crash_clear_all_confirm),
-                                                                            confirm = context.getString(android.R.string.ok),
-                                                                            dismiss = context.getString(android.R.string.cancel)
-                                                                        )
                                                                     }
-                                                                },
-                                                                index = index,
-                                                            )
-                                                        }
+                                                                    confirmDialog.showConfirm(
+                                                                        title = context.getString(R.string.crash_delete_current),
+                                                                        content = context.getString(R.string.crash_delete_confirm, currentSource.name),
+                                                                        confirm = context.getString(android.R.string.ok),
+                                                                        dismiss = context.getString(android.R.string.cancel)
+                                                                    )
+                                                                } else {
+                                                                    pendingDeleteAction = {
+                                                                        onClearAll { failedCount ->
+                                                                            val message = when {
+                                                                                failedCount == 0 -> context.getString(R.string.crash_clear_all_success)
+                                                                                failedCount > 0 -> context.getString(R.string.crash_clear_all_partial_failed, failedCount)
+                                                                                else -> context.getString(R.string.crash_clear_all_failed)
+                                                                            }
+                                                                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                                                        }
+                                                                    }
+                                                                    confirmDialog.showConfirm(
+                                                                        title = context.getString(R.string.crash_clear_all),
+                                                                        content = context.getString(R.string.crash_clear_all_confirm),
+                                                                        confirm = context.getString(android.R.string.ok),
+                                                                        dismiss = context.getString(android.R.string.cancel)
+                                                                    )
+                                                                }
+                                                            },
+                                                            index = index,
+                                                        )
                                                     }
                                                 }
-                                            )
-                                            MiuixIconButton(
-                                                onClick = { showDeletePopup.value = true },
-                                                holdDownState = showDeletePopup.value
-                                            ) {
-                                                MiuixIcon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = stringResource(R.string.crash_delete_current)
-                                                )
                                             }
-                                        }
-                                    } else if (currentSource?.isDeletable == true) {
-                                        MiuixIconButton(onClick = {
-                                            pendingDeleteAction = {
-                                                onDeleteSource(currentSource) {
-                                                    Toast.makeText(context, R.string.crash_delete_success, Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                            confirmDialog.showConfirm(
-                                                title = context.getString(R.string.crash_delete_current),
-                                                content = context.getString(R.string.crash_delete_confirm, currentSource.name),
-                                                confirm = context.getString(android.R.string.ok),
-                                                dismiss = context.getString(android.R.string.cancel)
-                                            )
-                                        }) {
+                                        )
+                                        MiuixIconButton(
+                                            onClick = { showDeletePopup.value = true },
+                                            holdDownState = showDeletePopup.value
+                                        ) {
                                             MiuixIcon(
                                                 imageVector = Icons.Outlined.DeleteOutline,
                                                 contentDescription = stringResource(R.string.crash_delete_current)
                                             )
                                         }
                                     }
-                                }
-
-                                MiuixIconButton(onClick = {
-                                    coroutineScope.launch {
-                                        val sourceName = uiState.selectedSource?.name ?: "log"
-                                        val uri = withContext(Dispatchers.IO) {
-                                            CrashLogHelper.exportCrashLogToFile(context, uiState.filteredLines, sourceName)
-                                        }
-                                        if (uri != null) {
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                type = "text/plain"
-                                                clipData = ClipData.newRawUri(null, uri)
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                } else if (currentSource?.isDeletable == true) {
+                                    MiuixIconButton(onClick = {
+                                        pendingDeleteAction = {
+                                            onDeleteSource(currentSource) {
+                                                Toast.makeText(context, R.string.crash_delete_success, Toast.LENGTH_SHORT).show()
                                             }
-                                            val chooser = Intent.createChooser(shareIntent, null).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(chooser)
                                         }
+                                        confirmDialog.showConfirm(
+                                            title = context.getString(R.string.crash_delete_current),
+                                            content = context.getString(R.string.crash_delete_confirm, currentSource.name),
+                                            confirm = context.getString(android.R.string.ok),
+                                            dismiss = context.getString(android.R.string.cancel)
+                                        )
+                                    }) {
+                                        MiuixIcon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = stringResource(R.string.crash_delete_current)
+                                        )
                                     }
-                                }) {
-                                    MiuixIcon(
-                                        imageVector = Icons.Outlined.Share,
-                                        contentDescription = stringResource(R.string.share)
-                                    )
                                 }
                             }
-                        },
-                        bottomContent = {
-                            Box(
-                                modifier = Modifier
-                                    .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
-                                    .onGloballyPositioned { coordinates ->
-                                        with(density) {
-                                            val newOffsetY = coordinates.positionInWindow().y.toDp()
-                                            if (searchStatus.offsetY != newOffsetY) {
-                                                onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
-                                            }
-                                        }
+
+                            MiuixIconButton(onClick = {
+                                coroutineScope.launch {
+                                    val sourceName = uiState.selectedSource?.name ?: "log"
+                                    val uri = withContext(Dispatchers.IO) {
+                                        CrashLogHelper.exportCrashLogToFile(context, uiState.filteredLines, sourceName)
                                     }
-                                    .then(
-                                        if (searchStatus.isCollapsed()) {
-                                            Modifier.pointerInput(Unit) {
-                                                detectTapGestures {
-                                                    onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
-                                                }
-                                            }
-                                        } else Modifier,
-                                    ),
-                            ) {
-                                SearchBarFake(searchStatus.label, dynamicTopPadding)
+                                    if (uri != null) {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            type = "text/plain"
+                                            clipData = ClipData.newRawUri(null, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        val chooser = Intent.createChooser(shareIntent, null).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(chooser)
+                                    }
+                                }
+                            }) {
+                                MiuixIcon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = stringResource(R.string.share)
+                                )
                             }
                         }
-                    )
-                }
-            }
-        },
-        popupHost = {
-            searchStatus.SearchPager(
-                onSearchStatusChange = ::onSearchStatusChange,
-                defaultResult = {
-                    CrashLogContentMiuix(
-                        uiState = uiState,
-                        context = context,
-                        listState = searchListState,
-                        bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                        coroutineScope = coroutineScope,
-                    )
-                },
-                searchBarTopPadding = dynamicTopPadding,
-            ) {
-                CrashLogContentMiuix(
-                    uiState = uiState,
-                    context = context,
-                    listState = searchListState,
-                    bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                    coroutineScope = coroutineScope,
+                    },
                 )
-            }
-        },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        searchStatus.SearchBox {
-            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-                CrashLogContentMiuix(
-                    uiState = uiState,
-                    context = context,
-                    listState = listState,
-                    scrollBehavior = scrollBehavior,
-                    innerPadding = innerPadding,
-                    coroutineScope = coroutineScope,
-                )
-            }
+            },
+            popupHost = {},
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+        ) { innerPadding ->
+            CrashLogContentMiuix(
+                uiState = uiState,
+                context = context,
+                listState = listState,
+                scrollBehavior = scrollBehavior,
+                innerPadding = innerPadding,
+                coroutineScope = coroutineScope,
+            )
         }
+
+        val searchListContent: @Composable (LazyListState, PaddingValues) -> Unit = { searchListState, searchPadding ->
+            CrashLogContentMiuix(
+                uiState = uiState,
+                context = context,
+                listState = searchListState,
+                innerPadding = searchPadding,
+                coroutineScope = coroutineScope,
+            )
+        }
+        searchStatus.SearchPager(
+            onSearchStatusChange = ::onSearchStatusChange,
+            defaultResult = searchListContent,
+            result = searchListContent,
+        )
     }
 }
 
@@ -803,6 +766,12 @@ fun CrashLogScreenMaterial(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val snackbarHostState = remember { SnackbarHostState() }
     var localSearchText by remember { mutableStateOf(uiState.searchQuery) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            val target = if (localSearchText.isNotEmpty()) searchListState else listState
+            target.animateScrollToItem(0)
+        }
+    }
 
     var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val confirmDialog = rememberConfirmDialog(onConfirm = {
