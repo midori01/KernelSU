@@ -29,6 +29,8 @@ import me.weishu.kernelsu.ui.UiMode
 import me.weishu.kernelsu.ui.component.choosekmidialog.ChooseKmiDialog
 import me.weishu.kernelsu.ui.component.dialog.DownloadDialog
 import me.weishu.kernelsu.ui.component.dialog.rememberLoadingDialog
+import me.weishu.kernelsu.ui.component.selectlkmdialog.SelectLkmDialog
+import me.weishu.kernelsu.ui.component.selectlkmdialog.SelectLkmDialogMiuix
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
 import me.weishu.kernelsu.ui.navigation3.Route
 import me.weishu.kernelsu.ui.screen.flash.FlashIt
@@ -60,6 +62,8 @@ fun InstallScreen() {
     var remotePartitions by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var remotePartitionSelectionIndex by rememberSaveable { mutableIntStateOf(0) }
     var lkmSelection by rememberSaveable { mutableStateOf<LkmSelection>(LkmSelection.KmiNone) }
+    var lkmVariant by rememberSaveable { mutableStateOf(LkmVariant.XXKSU) }
+    val showLkmDialog = rememberSaveable { mutableStateOf(false) }
     var partitionSelectionIndex by rememberSaveable { mutableIntStateOf(0) }
     var hasCustomSelected by rememberSaveable { mutableStateOf(false) }
     val showChooseKmiDialog = rememberSaveable { mutableStateOf(false) }
@@ -169,22 +173,58 @@ fun InstallScreen() {
         }
     }
 
-    fun onInstall() {
+    fun onInstall(lkmSelection: LkmSelection) {
         val method = installMethod ?: return
+        // Determine final LKM selection based on variant
+        val finalLkmSelection = when (lkmVariant) {
+            LkmVariant.KOWSU -> lkmSelection
+            LkmVariant.XXKSU -> {
+                // Convert current selection to XX variant
+                val currentSelection = lkmSelection
+                when (currentSelection) {
+                    is LkmSelection.KmiString -> LkmSelection.KmiStringXX(currentSelection.value)
+                    else -> currentSelection
+                }
+            }
+            LkmVariant.NEXTKSU -> {
+                // Convert current selection to Next variant
+                val currentSelection = lkmSelection
+                when (currentSelection) {
+                    is LkmSelection.KmiString -> LkmSelection.KmiStringNext(currentSelection.value)
+                    else -> currentSelection
+                }
+            }
+            LkmVariant.OFFICIAL -> {
+                val currentSelection = lkmSelection
+                when (currentSelection) {
+                    is LkmSelection.KmiString -> LkmSelection.KmiStringOfficial(currentSelection.value)
+                    else -> currentSelection
+                }
+            }
+            LkmVariant.BAKASU -> {
+                val currentSelection = lkmSelection
+                when (currentSelection) {
+                    is LkmSelection.KmiString -> LkmSelection.KmiStringBaka(currentSelection.value)
+                    else -> currentSelection
+                }
+            }
+            LkmVariant.CUSTOM -> lkmSelection
+        }
         navigator.push(
             Route.Flash(
                 when (method) {
                     is InstallMethod.DownloadFile -> FlashIt.DownloadBoot(
                         url = method.url ?: return,
                         partition = method.partition ?: return,
-                        lkm = lkmSelection,
+                        lkm = finalLkmSelection,
+                        lkmVariant = lkmVariant,
                         allowShell = allowShell,
                         enableAdb = enableAdb,
                         backup = forceBackup
                     )
                     else -> FlashIt.FlashBoot(
                         boot = if (method is InstallMethod.SelectFile) method.uri else null,
-                        lkm = lkmSelection,
+                        lkm = finalLkmSelection,
                         ota = method is InstallMethod.DirectInstallToInactiveSlot,
                         partition = partitions.getOrNull(partitionSelectionIndex),
                         allowShell = allowShell,
@@ -201,8 +241,15 @@ fun InstallScreen() {
         onDismissRequest = { showChooseKmiDialog.value = false },
         onSelected = { kmi ->
             kmi?.let {
-                lkmSelection = LkmSelection.KmiString(it)
-                onInstall()
+                lkmSelection = when (lkmVariant) {
+                    LkmVariant.KOWSU -> LkmSelection.KmiString(it)
+                    LkmVariant.XXKSU -> LkmSelection.KmiStringXX(it)
+                    LkmVariant.NEXTKSU -> LkmSelection.KmiStringNext(it)
+                    LkmVariant.OFFICIAL -> LkmSelection.KmiStringOfficial(it)
+                    LkmVariant.BAKASU -> LkmSelection.KmiStringBaka(it)
+                    LkmVariant.CUSTOM -> LkmSelection.KmiString(it)
+                }
+                onInstall(lkmSelection)
             }
         }
     )
@@ -251,9 +298,13 @@ fun InstallScreen() {
                     lkmSelection = LkmSelection.LkmUri(uri)
                 } else {
                     lkmSelection = LkmSelection.KmiNone
+                    lkmVariant = LkmVariant.XXKSU
                     showMessage(resources.getString(R.string.install_only_support_ko_file))
                 }
             }
+        } else {
+            lkmVariant = LkmVariant.XXKSU
+            lkmSelection = LkmSelection.KmiNone
         }
     }
     val selectImageLauncher = rememberLauncherForActivityResult(
@@ -309,6 +360,7 @@ fun InstallScreen() {
     val state = InstallUiState(
         installMethod = installMethod,
         lkmSelection = lkmSelection,
+        lkmVariant = lkmVariant,
         partitionSelectionIndex = partitionSelectionIndex,
         displayPartitions = displayPartitions,
         remoteDisplayPartitions = remoteDisplayPartitions,
@@ -364,10 +416,27 @@ fun InstallScreen() {
                 addCategory(Intent.CATEGORY_OPENABLE)
             })
         },
-        onUploadLkm = {
-            selectLkmLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "application/octet-stream" })
+        onSelectLkm = {
+            showLkmDialog.value = true
         },
-        onClearLkm = { lkmSelection = LkmSelection.KmiNone },
+        onClearLkm = {
+            lkmSelection = LkmSelection.KmiNone
+            lkmVariant = LkmVariant.XXKSU
+        },
+        onSelectLkmVariant = { variant ->
+            lkmVariant = variant
+            when (variant) {
+                LkmVariant.KOWSU, LkmVariant.XXKSU, LkmVariant.NEXTKSU,
+                LkmVariant.OFFICIAL, LkmVariant.BAKASU -> {
+                    lkmSelection = LkmSelection.KmiNone
+                    showLkmDialog.value = false
+                }
+                LkmVariant.CUSTOM -> {
+                    showLkmDialog.value = false
+                    selectLkmLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "application/octet-stream" })
+                }
+            }
+        },
         onSelectPartition = { index ->
             hasCustomSelected = true
             val method = installMethod
@@ -394,20 +463,28 @@ fun InstallScreen() {
                     }
                 }
                 else -> {
-                    val isLkmSelected = lkmSelection != LkmSelection.KmiNone
+                    val isLkmSelected = lkmSelection != LkmSelection.KmiNone || lkmVariant == LkmVariant.CUSTOM
                     val isKmiUnknown = currentKmi.isBlank()
-                    val isKmiUnresolved = when (installMethod) {
+                    val isKmiUnresolved = when (method) {
                         // The download flow extracts the KMI itself; no manual
                         // selection needed.
                         is InstallMethod.DownloadFile -> false
-                        is InstallMethod.AnyKernel -> false
                         is InstallMethod.SelectFile -> true
                         else -> isKmiUnknown
                     }
-                    if (!isLkmSelected && isKmiUnresolved) {
-                        showChooseKmiDialog.value = true
-                    } else {
-                        onInstall()
+                    val needsVariantKmi = (lkmVariant == LkmVariant.XXKSU ||
+                        lkmVariant == LkmVariant.NEXTKSU || lkmVariant == LkmVariant.OFFICIAL ||
+                        lkmVariant == LkmVariant.BAKASU) &&
+                        lkmSelection == LkmSelection.KmiNone &&
+                        method !is InstallMethod.DownloadFile
+                    when {
+                        needsVariantKmi && method is InstallMethod.DirectInstall && !isKmiUnknown -> {
+                            onInstall(lkmSelection = LkmSelection.KmiString(currentKmi))
+                        }
+                        needsVariantKmi || (!isLkmSelected && isKmiUnresolved) -> {
+                            showChooseKmiDialog.value = true
+                        }
+                        else -> onInstall(lkmSelection)
                     }
                 }
             }
@@ -425,6 +502,21 @@ fun InstallScreen() {
             forceBackup = it
         }
     )
+
+    when (uiMode) {
+        UiMode.Material -> SelectLkmDialog(
+            show = showLkmDialog.value,
+            currentVariant = lkmVariant,
+            onDismissRequest = { showLkmDialog.value = false },
+            onSelectVariant = actions.onSelectLkmVariant
+        )
+        UiMode.Miuix -> SelectLkmDialogMiuix(
+            show = showLkmDialog.value,
+            currentVariant = lkmVariant,
+            onDismissRequest = { showLkmDialog.value = false },
+            onSelectVariant = actions.onSelectLkmVariant
+        )
+    }
 
     when (LocalUiMode.current) {
         UiMode.Miuix -> InstallScreenMiuix(state, actions, miuixSnackbarHost)
