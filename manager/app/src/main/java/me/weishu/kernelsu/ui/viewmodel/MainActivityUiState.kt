@@ -11,7 +11,7 @@ data class MainActivityUiState(
     val pageScale: Float,
     val enableBlur: Boolean,
     val enableFloatingBottomBar: Boolean,
-    val enableNavigationBadge: Boolean,
+    val enableModuleUpdateBadge: Boolean,
     val enableSwipeDismiss: Boolean,
     val pagerInterceptionMode: Int,
     val moduleDescriptionMaxLines: Int = 4,
