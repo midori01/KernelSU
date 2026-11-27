@@ -65,7 +65,7 @@ data class AppSettings(
     val paletteStyle: PaletteStyle,
     val colorSpec: ColorSpec.SpecVersion,
     val miuixPureBlack: Boolean = false,
-    val enableOfficialLauncher: Boolean = false,
+    val appIconMode: Int = 0,
     val classicUi: Boolean = false,
     val showSwitchIcon: Boolean = false,
     val scrollAnimation: Boolean = false,
@@ -116,12 +116,13 @@ object ThemeController {
         } catch (_: Exception) {
             ColorSpec.SpecVersion.SPEC_2025
         }
-        val enableOfficialLauncher = repo.enableOfficialLauncher
+
+        val appIconMode = repo.appIconMode
         val classicUi = repo.classicUi
         val showSwitchIcon = repo.showSwitchIcon
         val scrollAnimation = repo.scrollAnimation
 
-        return AppSettings(colorMode, keyColor, paletteStyle, colorSpec, repo.miuixPureBlack, enableOfficialLauncher, classicUi, showSwitchIcon, scrollAnimation)
+        return AppSettings(colorMode, keyColor, paletteStyle, colorSpec, repo.miuixPureBlack, appIconMode, classicUi, showSwitchIcon, scrollAnimation)
     }
 }
 
@@ -133,7 +134,7 @@ fun KernelSUTheme(
 ) {
     CompositionLocalProvider(
         LocalColorMode provides appSettings.colorMode.value,
-        LocalEnableOfficialLauncher provides appSettings.enableOfficialLauncher,
+        LocalAppIconMode provides appSettings.appIconMode,
         LocalClassicUi provides appSettings.classicUi,
         LocalShowSwitchIcon provides appSettings.showSwitchIcon,
         LocalScrollAnimation provides appSettings.scrollAnimation,
@@ -164,7 +165,7 @@ fun isInDarkTheme(): Boolean {
 
 val LocalColorMode = staticCompositionLocalOf { 0 }
 
-val LocalEnableOfficialLauncher = staticCompositionLocalOf { false }
+val LocalAppIconMode = staticCompositionLocalOf { 0 }
 
 val LocalClassicUi = staticCompositionLocalOf { false }
 
