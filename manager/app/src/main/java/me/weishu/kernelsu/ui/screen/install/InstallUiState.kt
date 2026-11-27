@@ -3,10 +3,20 @@ package me.weishu.kernelsu.ui.screen.install
 import androidx.compose.runtime.Immutable
 import me.weishu.kernelsu.ui.util.LkmSelection
 
+enum class LkmVariant {
+    KOWSU,
+    XXKSU,
+    NEXTKSU,
+    OFFICIAL,
+    BAKASU,
+    CUSTOM
+}
+
 @Immutable
 internal data class InstallUiState(
     val installMethod: InstallMethod?,
     val lkmSelection: LkmSelection,
+    val lkmVariant: LkmVariant,
     val partitionSelectionIndex: Int,
     val displayPartitions: List<String>,
     val remotePartitionSelectionIndex: Int,
@@ -37,8 +47,9 @@ internal data class InstallScreenActions(
     val onSelectAnyKernel: () -> Unit,
     val onSelectBootImg: () -> Unit,
     val onSelectSlot: (Int) -> Unit,
-    val onUploadLkm: () -> Unit,
+    val onSelectLkm: () -> Unit,
     val onClearLkm: () -> Unit,
+    val onSelectLkmVariant: (LkmVariant) -> Unit,
     val onSelectPartition: (Int) -> Unit,
     val onNext: () -> Unit,
     val onAdvancedOptionsClicked: () -> Unit,
