@@ -343,11 +343,11 @@ fun ColorPaletteScreenMiuix(
                             )
                         }
                         SwitchPreference(
-                            title = stringResource(id = R.string.settings_navigation_badge),
-                            summary = stringResource(id = R.string.settings_navigation_badge_summary),
-                            checked = uiState.enableNavigationBadge,
+                            title = stringResource(id = R.string.settings_module_update_badge),
+                            summary = stringResource(id = R.string.settings_module_update_badge_summary),
+                            checked = uiState.enableModuleUpdateBadge,
                             onCheckedChange = {
-                                actions.onSetEnableNavigationBadge(it)
+                                actions.onSetEnableModuleUpdateBadge(it)
                             }
                         )
                     }
