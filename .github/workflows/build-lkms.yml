@@ -1,4 +1,4 @@
-name: Build KowSU LKMs
+name: Build LKMs
 on:
   workflow_call:
     inputs:
@@ -17,10 +17,31 @@ on:
         required: false
         default: ''
         type: string
+      lkm_sources:
+        description: 'resolved LKM source commits and commit times'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
 jobs:
+  resolve-sources:
+    if: inputs.lkm_sources == ''
+    runs-on: ubuntu-latest
+    outputs:
+      lkm_sources: ${{ steps.sources.outputs.lkm_sources }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - name: Resolve LKM sources
+      id: sources
+      run: sh .github/scripts/resolve-lkm-sources.sh
+
   build:
     name: Build LKMs for ${{ matrix.kmi }}
+    needs: resolve-sources
+    if: ${{ !cancelled() && (inputs.lkm_sources != '' || needs.resolve-sources.result == 'success') }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
@@ -49,29 +70,123 @@ jobs:
 
     - name: Prepare sources
       id: prep
+      env:
+        LKM_SOURCES: ${{ inputs.lkm_sources || needs.resolve-sources.outputs.lkm_sources }}
       run: |
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        echo "KSU_VERSION=$(expr 30999 + $(git rev-list --count HEAD))" >> $GITHUB_OUTPUT
+        cp -r .github/xx-lkm /tmp/xx-lkm
+        git clone -q --depth 1 https://github.com/midori01/gki_ksu_workflow /tmp/gki
+        git fetch origin +refs/heads/kow:refs/remotes/origin/kow \
+          +refs/heads/xx:refs/remotes/origin/xx +refs/heads/next:refs/remotes/origin/next \
+          +refs/heads/official:refs/remotes/origin/official +refs/heads/resuki:refs/remotes/origin/resuki
+        for b in kow xx next official resuki; do
+          source=$(printf '%s\n' "$LKM_SOURCES" | tr ' ' '\n' | sed -n "s/^$b=\([0-9a-f]\{40\},[0-9][0-9]*,[+-][0-9]\{4\}\)$/\1/p")
+          sha=${source%%,*}
+          [ -z "$sha" ] || git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"
+          [ -n "$sha" ] && [ "$(git log -1 --format='%H,%ct,%cd %s' --date=format:%z "$sha")" = "$source extra" ] || {
+            echo "LKM source for $b is missing, invalid, or is not the extra commit" >&2
+            exit 1
+          }
+          echo "${b}_sha=$sha" >> "$GITHUB_OUTPUT"
+        done
         mkdir -p /github/workspace/out/aarch64
 
     - name: Build KowSU
       run: |
+        git clean -fdxq kernel
+        git checkout -qf --detach "${{ steps.prep.outputs.kow_sha }}"
+        sed -i "s|^ccflags-y += -DKSU_VERSION=.*|ccflags-y += -DKSU_VERSION=${{ steps.prep.outputs.KSU_VERSION }}|" kernel/Kbuild
         cd kernel
-        EXTRA_ARGS=""
-        [ -n "$PACKAGE_NAME" ] && EXTRA_ARGS="$EXTRA_ARGS KSU_PACKAGE_NAME=$PACKAGE_NAME"
-        [ -n "$EXPECTED_SIZE" ] && EXTRA_ARGS="$EXTRA_ARGS KSU_EXPECTED_SIZE=$EXPECTED_SIZE"
-        [ -n "$EXPECTED_HASH" ] && EXTRA_ARGS="$EXTRA_ARGS KSU_EXPECTED_HASH=$EXPECTED_HASH"
-        [ "${{ github.event_name }}" = "pull_request" ] && EXTRA_ARGS="$EXTRA_ARGS KSU_IS_PR_BUILD=1"
-        CONFIG_KSU=m CC=clang make $EXTRA_ARGS
+        CONFIG_KSU=m CC=clang make \
+          KSU_PACKAGE_NAME="${PACKAGE_NAME:-com.midori.supermanager}" \
+          KSU_EXPECTED_SIZE="${EXPECTED_SIZE:-0x0368}" \
+          KSU_EXPECTED_HASH="${EXPECTED_HASH:-b9ee6759de4794f954883458b722b97ae6527cb7709a051db9a2348c0eea1e42}" \
+          KSU_IS_PR_BUILD="${{ github.event_name == 'pull_request' && '1' || '0' }}"
         cp kernelsu.ko "/github/workspace/out/aarch64/${KMI}_kernelsu.ko"
+
+    - name: Build xxKSU
+      run: |
+        git clean -fdxq kernel
+        git checkout -qf --detach "${{ steps.prep.outputs.xx_sha }}"
+        for p in kernelsu-xx-bl-execve-fallback kernelsu-xx-mirror-skip-foreign; do git apply "/tmp/gki/.github/patches/$p.patch"; done
+        bash /tmp/xx-lkm/apply-sct-sync.sh /tmp/xx-lkm/midori_sct_sync.h
+        sed -i "s/CFLAGS_ksu.o += -DKSU_VERSION=.*/CFLAGS_ksu.o += -DKSU_VERSION=${{ steps.prep.outputs.KSU_VERSION }}/" kernel/Makefile
+        cd kernel
+        CONFIG_KSU=m CC=clang make \
+          KSU_PACKAGE_NAME="${PACKAGE_NAME:-com.kowx712.supermanager}" \
+          KSU_EXPECTED_SIZE="${EXPECTED_SIZE:-0x375}" \
+          KSU_EXPECTED_HASH="${EXPECTED_HASH:-484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588}"
+        cp kernelsu.ko "/github/workspace/out/xx-${KMI}_kernelsu.ko"
+
+    - name: Build KernelSU-Next
+      run: |
+        git clean -fdxq kernel
+        git checkout -qf --detach "${{ steps.prep.outputs.next_sha }}"
+        sed -i "s|^ccflags-y += -DKSU_VERSION=.*|ccflags-y += -DKSU_VERSION=${{ steps.prep.outputs.KSU_VERSION }}|" kernel/Kbuild
+        cd kernel
+        CONFIG_KSU=m CC=clang make \
+          KSU_MANAGER_PACKAGE="${PACKAGE_NAME:-com.midori.supermanager}" \
+          KSU_NEXT_MANAGER_SIZE="${EXPECTED_SIZE:-0x0368}" \
+          KSU_NEXT_MANAGER_HASH="${EXPECTED_HASH:-b9ee6759de4794f954883458b722b97ae6527cb7709a051db9a2348c0eea1e42}"
+        cp kernelsu.ko "/github/workspace/out/next-${KMI}_kernelsu.ko"
+
+    - name: Build KernelSU-Official
+      run: |
+        git clean -fdxq kernel
+        git checkout -qf --detach "${{ steps.prep.outputs.official_sha }}"
+        sed -i "s|^ccflags-y += -DKSU_VERSION=.*|ccflags-y += -DKSU_VERSION=${{ steps.prep.outputs.KSU_VERSION }}|" kernel/Kbuild
+        cd kernel
+        CONFIG_KSU=m CC=clang make \
+          KSU_PACKAGE_NAME="${PACKAGE_NAME:-com.midori.supermanager}" \
+          KSU_EXPECTED_SIZE="${EXPECTED_SIZE:-0x0368}" \
+          KSU_EXPECTED_HASH="${EXPECTED_HASH:-b9ee6759de4794f954883458b722b97ae6527cb7709a051db9a2348c0eea1e42}"
+        cp kernelsu.ko "/github/workspace/out/official-${KMI}_kernelsu.ko"
+
+    - name: Build BakaSU
+      run: |
+        git clean -fdxq kernel
+        git checkout -qf --detach "${{ steps.prep.outputs.resuki_sha }}"
+        sed -i "s|^ccflags-y += -DKSU_VERSION=.*|ccflags-y += -DKSU_VERSION=${{ steps.prep.outputs.KSU_VERSION }}|" kernel/Kbuild
+        cd kernel
+        CONFIG_KSU=m CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_KSU_MULTI_MANAGER_SUPPORT=y CONFIG_KSU_TOOLKIT_SUPPORT=y CC=clang make \
+          KSU_MANAGER_PACKAGE="${PACKAGE_NAME:-com.midori.supermanager}" \
+          KSU_EXPECTED_SIZE="${EXPECTED_SIZE:-0x0368}" \
+          KSU_EXPECTED_HASH="${EXPECTED_HASH:-b9ee6759de4794f954883458b722b97ae6527cb7709a051db9a2348c0eea1e42}"
+        cp kernelsu.ko "/github/workspace/out/baka-${KMI}_kernelsu.ko"
 
     - name: Strip
       run: |
         cd /github/workspace/out
-        llvm-strip -d aarch64/*.ko
-        ls -la aarch64/*.ko
+        llvm-strip -d aarch64/*.ko *.ko
+        ls -la aarch64/*.ko *.ko
 
     - name: Upload KowSU artifact
       uses: actions/upload-artifact@v7
       with:
         name: aarch64-${{ matrix.kmi }}-lkm
         path: /github/workspace/out/aarch64/${{ matrix.kmi }}_kernelsu.ko
+
+    - name: Upload xxKSU artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: xx-${{ matrix.kmi }}-lkm
+        path: /github/workspace/out/xx-${{ matrix.kmi }}_kernelsu.ko
+
+    - name: Upload KernelSU-Next artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: next-${{ matrix.kmi }}-lkm
+        path: /github/workspace/out/next-${{ matrix.kmi }}_kernelsu.ko
+
+    - name: Upload KernelSU-Official artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: official-${{ matrix.kmi }}-lkm
+        path: /github/workspace/out/official-${{ matrix.kmi }}_kernelsu.ko
+
+    - name: Upload BakaSU artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: baka-${{ matrix.kmi }}-lkm
+        path: /github/workspace/out/baka-${{ matrix.kmi }}_kernelsu.ko
