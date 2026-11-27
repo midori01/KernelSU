@@ -222,7 +222,7 @@ open class MainActivity : ComponentActivity() {
                 LocalNavigator provides navigator,
                 LocalDensity provides density,
                 LocalColorMode provides appSettings.colorMode.value,
-                LocalEnableBlur provides uiState.enableBlur,
+                LocalEnableBlur provides (uiMode == UiMode.Miuix && uiState.enableBlur),
                 LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
                 LocalEnableModuleUpdateBadge provides uiState.enableModuleUpdateBadge,
                 LocalModuleDescriptionMaxLines provides uiState.moduleDescriptionMaxLines,
@@ -480,8 +480,10 @@ fun MainScreen(
     val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
 
     val settledPage = mainPagerState.pagerState.settledPage
-    LaunchedEffect(settledPage) {
-        onPageChanged(settledPage)
+    LaunchedEffect(scrollAnimation, settledPage) {
+        if (scrollAnimation) {
+            onPageChanged(settledPage)
+        }
     }
 
     val currentPage = mainPagerState.pagerState.currentPage
@@ -696,7 +698,7 @@ private fun MainScreenBackHandler(
     mainState: MainPagerState,
     navController: Navigator,
 ) {
-    val isPagerBackHandlerEnabled by remember {
+    val isPagerBackHandlerEnabled by remember(mainState, navController) {
         derivedStateOf {
             navController.current() is Route.Main && navController.backStackSize() == 1 && mainState.selectedPage != 0
         }
