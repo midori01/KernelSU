@@ -77,16 +77,13 @@ import me.weishu.kernelsu.ui.component.ScrollToTopOnChange
 import me.weishu.kernelsu.ui.component.SearchStatus
 import me.weishu.kernelsu.ui.component.bottombar.KernelTool
 import me.weishu.kernelsu.ui.component.bottombar.KernelToolTopAppBarMiuix
-import me.weishu.kernelsu.ui.component.miuix.SearchBarFake
-import me.weishu.kernelsu.ui.component.miuix.SearchBox
+import me.weishu.kernelsu.ui.component.bottombar.RegisterTabReselect
 import me.weishu.kernelsu.ui.component.miuix.SearchPager
+import me.weishu.kernelsu.ui.component.miuix.searchPageModifier
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
-import me.weishu.kernelsu.ui.theme.LocalEnableBlur
-import me.weishu.kernelsu.ui.util.BlurredBar
 import me.weishu.kernelsu.ui.util.BootKernelAnalyzer
 import me.weishu.kernelsu.ui.util.LocalDeviceInspector
 import me.weishu.kernelsu.ui.util.PayloadExtractor
-import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import me.weishu.kernelsu.ui.viewmodel.PartitionState
 import me.weishu.kernelsu.ui.viewmodel.PayloadUiState
 import me.weishu.kernelsu.ui.viewmodel.PayloadViewModel
@@ -105,10 +102,11 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -122,19 +120,15 @@ fun PayloadMiuix(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val navigator = LocalNavigator.current
-    val enableBlur = LocalEnableBlur.current
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
     val scrollBehavior = MiuixScrollBehavior()
-    val density = LocalDensity.current
-    val dynamicTopPadding by remember {
-        derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
-    }
 
     val listState = rememberLazyListState()
-    val searchListState = rememberLazyListState()
     var searchStatus by remember { mutableStateOf(SearchStatus(context.getString(R.string.payload_search_partitions))) }
+    if (isRootTab) {
+        RegisterTabReselect(2) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(uiState.searchQuery) {
         searchStatus = searchStatus.copy(
@@ -166,7 +160,6 @@ fun PayloadMiuix(
 
     val latestPartitions = rememberUpdatedState(filteredPartitions)
     ScrollToTopOnChange(listState, uiState.searchQuery) { latestPartitions.value }
-    ScrollToTopOnChange(searchListState, searchStatus.searchText) { latestPartitions.value }
 
     val onBackToHome: () -> Unit = {
         viewModel.resetPayload()
@@ -179,80 +172,64 @@ fun PayloadMiuix(
         onBackToHome()
     }
 
-    MiuixScaffold(
-        topBar = {
-            BlurredBar(backdrop) {
+    Box(Modifier.fillMaxSize()) {
+        MiuixScaffold(
+            modifier = searchStatus.searchPageModifier(),
+            topBar = {
                 if (uiState.metadata != null) {
-                    searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                        MiuixTopAppBar(
-                            color = barColor,
-                            title = stringResource(R.string.payload_extract_title),
-                            scrollBehavior = scrollBehavior,
-                            navigationIcon = {
-                                MiuixIconButton(onClick = onBackToHome) {
-                                    val layoutDirection = LocalLayoutDirection.current
-                                    MiuixIcon(
-                                        modifier = Modifier.graphicsLayer {
-                                            if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                                        },
-                                        imageVector = MiuixIcons.Back,
-                                        contentDescription = null,
-                                        tint = colorScheme.onSurface,
-                                    )
-                                }
-                            },
-                            actions = {
-                                if (uiState.partitions.isNotEmpty()) {
-                                    MiuixIconButton(onClick = { viewModel.extractAll(context) }) {
-                                        MiuixIcon(Icons.Outlined.FileDownload, contentDescription = stringResource(R.string.payload_extract_all))
-                                    }
-                                }
-                                MiuixIconButton(onClick = {
-                                    filePickerLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                                }) {
-                                    MiuixIcon(Icons.Outlined.FolderOpen, contentDescription = stringResource(R.string.payload_select_file))
-                                }
-                                MiuixIconButton(onClick = { viewModel.showUrlDialog(true) }) {
-                                    MiuixIcon(Icons.Outlined.Link, contentDescription = stringResource(R.string.payload_enter_url))
-                                }
-                                MiuixIconButton(onClick = { viewModel.inspectLocalDevice(context) }) {
-                                    MiuixIcon(Icons.Outlined.PhoneAndroid, contentDescription = stringResource(R.string.payload_local_device))
-                                }
-                            },
-                            bottomContent = {
-                                Box(
-                                    modifier = Modifier
-                                        .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
-                                        .onGloballyPositioned { coordinates ->
-                                            with(density) {
-                                                val newOffsetY = coordinates.positionInWindow().y.toDp()
-                                                if (searchStatus.offsetY != newOffsetY) {
-                                                    onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
-                                                }
-                                            }
-                                        }
-                                        .then(
-                                            if (searchStatus.isCollapsed()) {
-                                                Modifier.pointerInput(Unit) {
-                                                    detectTapGestures {
-                                                        onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
-                                                    }
-                                                }
-                                            } else Modifier,
-                                        ),
-                                ) {
-                                    SearchBarFake(searchStatus.label, dynamicTopPadding)
+                    MiuixTopAppBar(
+                        color = colorScheme.surface,
+                        title = stringResource(R.string.payload_extract_title),
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = {
+                            MiuixIconButton(onClick = onBackToHome) {
+                                val layoutDirection = LocalLayoutDirection.current
+                                MiuixIcon(
+                                    modifier = Modifier.graphicsLayer {
+                                        if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
+                                    },
+                                    imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurface,
+                                )
+                            }
+                        },
+                        actions = {
+                            MiuixIconButton(
+                                onClick = {
+                                    onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDED))
+                                },
+                            ) {
+                                MiuixIcon(
+                                    imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                    contentDescription = searchStatus.label,
+                                )
+                            }
+                            if (uiState.partitions.isNotEmpty()) {
+                                MiuixIconButton(onClick = { viewModel.extractAll(context) }) {
+                                    MiuixIcon(Icons.Outlined.FileDownload, contentDescription = stringResource(R.string.payload_extract_all))
                                 }
                             }
-                        )
-                    }
+                            MiuixIconButton(onClick = {
+                                filePickerLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                            }) {
+                                MiuixIcon(Icons.Outlined.FolderOpen, contentDescription = stringResource(R.string.payload_select_file))
+                            }
+                            MiuixIconButton(onClick = { viewModel.showUrlDialog(true) }) {
+                                MiuixIcon(Icons.Outlined.Link, contentDescription = stringResource(R.string.payload_enter_url))
+                            }
+                            MiuixIconButton(onClick = { viewModel.inspectLocalDevice(context) }) {
+                                MiuixIcon(Icons.Outlined.PhoneAndroid, contentDescription = stringResource(R.string.payload_local_device))
+                            }
+                        },
+                    )
                 } else {
                     KernelToolTopAppBarMiuix(
                         currentTool = KernelTool.Payload,
                         isRootTab = isRootTab,
                         titleRes = R.string.payload_extract_title,
                         navigator = navigator,
-                        color = barColor,
+                        color = colorScheme.surface,
                         scrollBehavior = scrollBehavior,
                         actions = {
                             MiuixIconButton(onClick = {
@@ -269,45 +246,11 @@ fun PayloadMiuix(
                         }
                     )
                 }
-            }
-        },
-        popupHost = {
-            if (uiState.metadata != null) {
-                searchStatus.SearchPager(
-                    onSearchStatusChange = ::onSearchStatusChange,
-                    defaultResult = {
-                        PayloadListContentMiuix(
-                            uiState = uiState,
-                            partitions = filteredPartitions,
-                            viewModel = viewModel,
-                            context = context,
-                            listState = searchListState,
-                            bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                            bottomInnerPadding = bottomInnerPadding,
-                            showMetadataCard = false,
-                            onClearSelectedFile = viewModel::resetPayload
-                        )
-                    },
-                    searchBarTopPadding = dynamicTopPadding,
-                ) {
-                    PayloadListContentMiuix(
-                        uiState = uiState,
-                        partitions = filteredPartitions,
-                        viewModel = viewModel,
-                        context = context,
-                        listState = searchListState,
-                        bottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
-                        bottomInnerPadding = bottomInnerPadding,
-                        showMetadataCard = false,
-                        onClearSelectedFile = viewModel::resetPayload
-                    )
-                }
-            }
-        },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        searchStatus.SearchBox {
-            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
+            },
+            popupHost = {},
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+        ) { innerPadding ->
+            Box {
                 when {
                     uiState.isLoading -> {
                         Column(
@@ -401,6 +344,26 @@ fun PayloadMiuix(
                     }
                 }
             }
+        }
+
+        if (uiState.metadata != null) {
+            val searchListContent: @Composable (LazyListState, PaddingValues) -> Unit = { searchListState, searchPadding ->
+                PayloadListContentMiuix(
+                    uiState = uiState,
+                    partitions = filteredPartitions,
+                    viewModel = viewModel,
+                    context = context,
+                    listState = searchListState,
+                    innerPadding = searchPadding,
+                    showMetadataCard = false,
+                    onClearSelectedFile = viewModel::resetPayload
+                )
+            }
+            searchStatus.SearchPager(
+                onSearchStatusChange = ::onSearchStatusChange,
+                defaultResult = searchListContent,
+                result = searchListContent,
+            )
         }
     }
 
