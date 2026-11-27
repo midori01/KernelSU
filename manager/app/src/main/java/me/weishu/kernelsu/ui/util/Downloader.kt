@@ -10,6 +10,9 @@ import me.weishu.kernelsu.data.registry.ExpectedFile
 import me.weishu.kernelsu.ksuApp
 import me.weishu.kernelsu.ui.util.module.LatestVersionInfo
 import okhttp3.Request
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * @author weishu
@@ -53,13 +56,14 @@ internal suspend fun isDownloadAvailable(uri: Uri): Boolean = withContext(Dispat
 }
 
 suspend fun checkNewVersion(): LatestVersionInfo = runCatching {
-    val url = "https://api.github.com/repos/tiann/KernelSU/releases/latest"
+    val url = "https://api.github.com/repos/midori01/KernelSU/releases/latest"
     val request = Request.Builder().url(url).build()
     val json = ksuApp.updateHttpClient.newCall(request).readJson(timeoutMillis = 5_000)
     val changelog = json.optString("body")
+    val tagName = json.optString("tag_name")
 
     val assets = json.getJSONArray("assets")
-    val versionPattern = Regex("v(.+?)_(\\d+)-")
+    val versionPattern = Regex("MidoriSU_(.+?)_(\\d+)-")
     for (i in 0 until assets.length()) {
         val asset = assets.getJSONObject(i)
         val name = asset.getString("name")
@@ -70,6 +74,8 @@ suspend fun checkNewVersion(): LatestVersionInfo = runCatching {
             versionCode = match.groupValues[2].toInt(),
             downloadUrl = asset.getString("browser_download_url"),
             changelog = changelog,
+            tagName = tagName,
+            buildTime = parseReleaseTagTime(tagName),
         )
     }
     LatestVersionInfo()
@@ -77,3 +83,10 @@ suspend fun checkNewVersion(): LatestVersionInfo = runCatching {
     if (it is CancellationException) throw it
     LatestVersionInfo()
 }
+
+// CI tags releases with the manager's BUILD_TIME in Asia/Tokyo, e.g. 2026.10.30-081500
+private fun parseReleaseTagTime(tag: String): Long = runCatching {
+    LocalDateTime.parse(tag, DateTimeFormatter.ofPattern("uuuu.MM.dd-HHmmss"))
+        .atZone(ZoneId.of("Asia/Tokyo"))
+        .toEpochSecond()
+}.getOrDefault(0L)
