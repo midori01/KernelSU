@@ -501,6 +501,18 @@ fun ModulePagerMiuix(
         if (!uiState.magiskInstalled) {
             searchStatus.SearchPager(
                 onSearchStatusChange = actions.onSearchStatusChange,
+                defaultResult = { searchListState, searchPadding ->
+                    ModuleList(
+                        listState = searchListState,
+                        modifier = Modifier.fillMaxSize(),
+                        modules = modules,
+                        updateInfoMap = uiState.updateInfo,
+                        actions = actions,
+                        onModuleAddShortcut = ::onModuleAddShortcut,
+                        onExportModule = onExportModuleClicked,
+                        contentPadding = searchPadding.withContentPadding(extraTop = 6.dp),
+                    )
+                },
             ) { searchListState, searchPadding ->
                 ModuleList(
                     listState = searchListState,

@@ -236,9 +236,7 @@ fun SulogScreenMiuix(
             }
         }
 
-        searchStatus.SearchPager(
-            onSearchStatusChange = ::onSearchStatusChange,
-        ) { searchListState, searchPadding ->
+        val searchListContent: @Composable (LazyListState, PaddingValues) -> Unit = { searchListState, searchPadding ->
             LazyColumn(
                 state = searchListState,
                 contentPadding = searchPadding,
@@ -255,6 +253,11 @@ fun SulogScreenMiuix(
                 )
             }
         }
+        searchStatus.SearchPager(
+            onSearchStatusChange = ::onSearchStatusChange,
+            defaultResult = searchListContent,
+            result = searchListContent,
+        )
     }
 }
 
