@@ -25,7 +25,7 @@ fn is_zombie(pid: i32) -> bool {
     matches!(after_comm.as_bytes().first(), Some(b'Z' | b'X'))
 }
 
-/// Find PIDs of live processes running in the KernelSU su domain (u:r:ksu:s0).
+/// Find PIDs of live processes running in the MidoriSU su domain (u:r:ksu:s0).
 /// Returns a list of PIDs excluding our own.
 fn find_su_domain_pids() -> Vec<i32> {
     let my_pid = std::process::id() as i32;
@@ -165,7 +165,7 @@ fn close_ksu_fds() {
 pub fn unload() -> Result<()> {
     const MAX_DELETE_ATTEMPTS: usize = 20;
 
-    info!("unload: starting KernelSU unload sequence");
+    info!("unload: starting MidoriSU unload sequence");
 
     // 0. Ignore SIGHUP/SIGPIPE and daemonize out of the caller's terminal,
     // session, mount namespace and cgroup before running `stop`. Otherwise,
