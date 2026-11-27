@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -228,6 +229,7 @@ fun FloatingBottomBar(
 
     var currentIndex by remember { mutableIntStateOf(selectedIndex) }
     val onSelectedUpdated by rememberUpdatedState(onSelected)
+    var tabMoved by remember { mutableStateOf(false) }
     val onTabLongPressUpdated by rememberUpdatedState(onTabLongPress)
     var tabLongPressed by remember { mutableStateOf(false) }
 
@@ -260,6 +262,8 @@ fun FloatingBottomBar(
                 val targetIndex = targetValue.roundToInt().coerceIn(0, tabsCount - 1)
                 if (currentIndex != targetIndex) {
                     currentIndex = targetIndex
+                    onSelectedUpdated(targetIndex)
+                } else if (!tabMoved) {
                     onSelectedUpdated(targetIndex)
                 }
                 updateValue(targetIndex.toFloat())
@@ -298,8 +302,8 @@ fun FloatingBottomBar(
         if (index !in 0 until tabsCount) return
         if (currentIndex != index) {
             currentIndex = index
-            onSelectedUpdated(index)
         }
+        onSelectedUpdated(index)
         dampedDragAnimation.animateToValue(index.toFloat())
     }
 
@@ -374,6 +378,17 @@ fun FloatingBottomBar(
                         interactiveHighlight.modifier.then(interactiveHighlight.gestureModifier)
                     } else Modifier
                 )
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        tabMoved = false
+                        do {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                .fastFirstOrNull { it.id == down.id } ?: break
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) tabMoved = true
+                        } while (change.pressed && !tabMoved)
+                    }
+                }
                 .then(dampedDragAnimation.modifier)
                 .then(
                     if (onTabLongPress != null) {
