@@ -28,7 +28,7 @@ data class SettingsUiState(
     val pagerInterceptionMode: Int = 1,
     val enableBlur: Boolean = true,
     val enableFloatingBottomBar: Boolean = true,
-    val enableNavigationBadge: Boolean = true,
+    val enableModuleUpdateBadge: Boolean = true,
     val pageScale: Float = 1.0f,
     val moduleDescriptionMaxLines: Int = 4,
     val enableWebDebugging: Boolean = false,
