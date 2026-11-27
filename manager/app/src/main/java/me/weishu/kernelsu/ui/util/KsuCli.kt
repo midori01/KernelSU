@@ -676,7 +676,7 @@ fun flashAnyKernelZip(
         return FlashResult(result, result.isSuccess)
     } finally {
         try {
-            runCatching {
+            val _ = runCatching {
                 createRootShell(true).use { sh ->
                     sh.newJob().add("rm -rf '$destDir' '$destZip'").exec()
                 }

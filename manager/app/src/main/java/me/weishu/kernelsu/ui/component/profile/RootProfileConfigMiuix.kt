@@ -48,6 +48,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
 @Composable
+@Suppress("DEPRECATION")
 fun RootProfileConfigMiuix(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -442,6 +443,7 @@ private fun CapsPanel(
 }
 
 @Composable
+@Suppress("DEPRECATION")
 private fun SELinuxPanel(
     enabled: Boolean,
     profile: Natives.Profile,

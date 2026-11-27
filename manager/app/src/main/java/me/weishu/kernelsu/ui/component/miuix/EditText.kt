@@ -36,6 +36,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import kotlin.math.max
 
 @Composable
+@Suppress("DEPRECATION")
 fun EditText(
     modifier: Modifier = Modifier,
     title: String,

@@ -511,6 +511,7 @@ fun ModulePagerMiuix(
 }
 
 @Composable
+@Suppress("DEPRECATION")
 private fun ModuleShortcutDialog(
     show: Boolean,
     onDismissRequest: () -> Unit,
