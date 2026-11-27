@@ -113,6 +113,7 @@ import me.weishu.kernelsu.ui.util.rememberTopBarOverlap
 import me.weishu.kernelsu.ui.util.shouldShowSplitPane
 import me.weishu.kernelsu.ui.util.withContentPadding
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -785,7 +786,8 @@ fun ModuleItem(
         insideMargin = PaddingValues(16.dp),
         onClick = if (hasDescription) {
             { expanded = !expanded }
-        } else null
+        } else null,
+        pressFeedbackType = if (hasDescription) PressFeedbackType.Sink else PressFeedbackType.None,
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
