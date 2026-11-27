@@ -56,6 +56,9 @@ fun HomePager(
             viewModel.markCrashLogAsRead()
             navigator.push(Route.CrashLog)
         },
+        onKernelToolClick = {
+            if (uiState.isFullFeatured) mainState.animateToPage(2)
+        },
         onJailbreakClick = {
             loadingDialog.showLoading()
             context.startService(Intent(context, MagicaService::class.java))
