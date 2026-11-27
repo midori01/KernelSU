@@ -95,6 +95,7 @@ fun SuperEditArrow(
 }
 
 @Composable
+@Suppress("DEPRECATION")
 private fun EditDialog(
     title: String,
     show: Boolean,
