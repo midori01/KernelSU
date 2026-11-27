@@ -24,7 +24,7 @@ object Natives {
     // 32336: new set_sepolicy ioctl
     // 32377: add set_init_pgrp ioctl
     // 32513: add uapi version
-    const val MINIMAL_SUPPORTED_KERNEL = 32513 + 28 // KowSU commits +28 to upstream
+    const val MINIMAL_SUPPORTED_KERNEL = 0
 
     const val KERNEL_SU_DOMAIN = "u:r:ksu:s0"
 
@@ -136,7 +136,15 @@ object Natives {
         external get
 
     fun isFullFeatured(): Boolean {
-        return isManager && kernelUAPIVersion == managerUAPIVersion && rootAvailable()
+        return isManager && rootAvailable()
+    }
+
+    fun checkUAPIMismatch(): Boolean {
+        return false
+    }
+
+    fun requireNewKernel(): Boolean {
+        return false
     }
 
     @Keep
