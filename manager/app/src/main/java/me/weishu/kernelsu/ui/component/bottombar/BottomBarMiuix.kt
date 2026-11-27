@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -199,7 +199,7 @@ enum class BottomBarDestination(
 ) {
     Home(R.string.home, MiuixIcons.Symbol.HomeScreen.toImageVector()),
     SuperUser(R.string.superuser, MiuixIcons.Symbol.PrivacySecurity.toImageVector()),
-    Kconfig(R.string.kconfig_title, Icons.Rounded.Build),
+    Kconfig(R.string.kconfig_title, Icons.Rounded.Tune),
     Module(R.string.module, MiuixIcons.Symbol.OuterScreenApps.toImageVector(weight = SymbolWeights.Max)),
     Setting(R.string.settings, MiuixIcons.Symbol.AppSettings.toImageVector())
 }
