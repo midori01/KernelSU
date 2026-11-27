@@ -15,11 +15,16 @@ jobs:
       build_code: ${{ steps.ver.outputs.BUILD_CODE }}
       build_time: ${{ steps.ver.outputs.BUILD_TIME }}
       release_tag: ${{ steps.ver.outputs.RELEASE_TAG }}
+      lkm_sources: ${{ steps.sources.outputs.lkm_sources }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Resolve LKM sources
+        id: sources
+        run: sh .github/scripts/resolve-lkm-sources.sh
 
       - name: Generate build version
         id: ver
@@ -89,6 +94,7 @@ jobs:
     with:
       expected_size: ${{ needs.generate-key.outputs.expected_size || '' }}
       expected_hash: ${{ needs.generate-key.outputs.expected_hash || '' }}
+      lkm_sources: ${{ needs.generate-key.outputs.lkm_sources }}
     secrets: inherit
 
   build-ksuinit:
@@ -147,11 +153,12 @@ jobs:
       - name: Build with Gradle
         env:
           KSU_VERSION_NAME: ${{ needs.generate-key.outputs.build_ver }}
+          LKM_SOURCES: ${{ needs.generate-key.outputs.lkm_sources }}
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ./gradlew clean assembleRelease -PIS_PR_BUILD=true -PVERSION_NAME="${{ needs.generate-key.outputs.build_ver }}" -PBUILD_TIME="${{ needs.generate-key.outputs.build_time }}"
+            ./gradlew clean assembleRelease -PIS_PR_BUILD=true -PVERSION_NAME="${{ needs.generate-key.outputs.build_ver }}" -PBUILD_TIME="${{ needs.generate-key.outputs.build_time }}" -PLKM_SOURCES="$LKM_SOURCES" -PLKM_REPO="${{ github.repository }}"
           else
-            ./gradlew clean assembleRelease -PVERSION_NAME="${{ needs.generate-key.outputs.build_ver }}" -PBUILD_TIME="${{ needs.generate-key.outputs.build_time }}"
+            ./gradlew clean assembleRelease -PVERSION_NAME="${{ needs.generate-key.outputs.build_ver }}" -PBUILD_TIME="${{ needs.generate-key.outputs.build_time }}" -PLKM_SOURCES="$LKM_SOURCES" -PLKM_REPO="${{ github.repository }}"
           fi
 
       # Intermediate APK without libksud.so, only consumed by repack-manager.
