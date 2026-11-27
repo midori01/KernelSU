@@ -26,7 +26,7 @@ data class SettingsUiState(
     val enableSwipeDismiss: Boolean = true,
     val pagerInterceptionMode: Int = 1,
     val enableBlur: Boolean = true,
-    val enableFloatingBottomBar: Boolean = false,
+    val enableFloatingBottomBar: Boolean = true,
     val enableNavigationBadge: Boolean = true,
     val pageScale: Float = 1.0f,
     val moduleDescriptionMaxLines: Int = 4,
