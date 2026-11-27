@@ -11,6 +11,7 @@ data class SearchStatus(
 ) {
     fun isCollapsed() = current == Status.COLLAPSED
     fun shouldExpand() = current == Status.EXPANDED
+    fun isExpanded() = shouldExpand() || searchText.isNotEmpty()
 
     enum class Status { EXPANDED, COLLAPSED }
     enum class ResultStatus { DEFAULT, EMPTY, LOAD, SHOW }
