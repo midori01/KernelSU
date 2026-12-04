@@ -730,6 +730,7 @@ static int do_disable_escape_to_root(void __user *arg)
  * module's undefined symbols before init_module, so the kernel never parses
  * the module ELF itself.
  */
+#ifdef CONFIG_64BIT
 static int do_lookup_symbols(void __user *arg)
 {
 	struct ksu_lookup_symbols_cmd cmd;
@@ -802,6 +803,9 @@ out:
 	kvfree(addrs);
 	return ret;
 }
+#else
+static int do_lookup_symbols(void __user *arg) { return -ENOSYS; }
+#endif
 
 // IOCTL handlers mapping table
 static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
