@@ -153,7 +153,7 @@ int escape_with_root_profile(void)
 	setup_groups(profile, cred);
 	setup_selinux(profile->selinux_domain, cred);
 
-	commit_creds(cred);
+	ksu_commit_creds(cred);
 
 	if (is_seccomp_enabled())
 		disable_seccomp();
