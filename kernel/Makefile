@@ -37,6 +37,12 @@ $(info -- KernelSU/compat: iterate_dir found!)
 CFLAGS_ksu.o += -DKSU_HAS_ITERATE_DIR
 endif
 
+# look for iterate on f_op struct, some downstream kernels drop it before 6.6
+ifeq ($(shell grep -q "^[[:space:]]*int (\*iterate) " $(srctree)/include/linux/fs.h 2>/dev/null; echo $$?),0)
+$(info -- KernelSU/compat: f_op->iterate found!)
+CFLAGS_ksu.o += -DKSU_HAS_FOP_ITERATE
+endif
+
 ifeq ($(shell grep -q "struct type_datum \*\*type_val_to_struct;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
 CFLAGS_ksu.o += -DKSU_TYPE_VAL_TO_STRUCT
 endif
